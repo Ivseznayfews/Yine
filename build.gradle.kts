@@ -1,0 +1,10 @@
+buildscript {
+    dependencies {
+        // Match GeckoView's Kotlin metadata and the Compose compiler.
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
+    }
+}
+plugins {
+    id("com.android.application") version "9.2.1" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
+}

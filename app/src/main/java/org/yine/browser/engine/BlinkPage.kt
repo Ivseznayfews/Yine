@@ -1,0 +1,289 @@
+package org.yine.browser.engine
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.MutableContextWrapper
+import android.graphics.Bitmap
+import android.net.http.SslError
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.view.View
+import android.webkit.*
+import kotlinx.coroutines.*
+import org.json.JSONObject
+import org.yine.browser.data.Address
+import org.yine.browser.data.Link
+import java.io.ByteArrayInputStream
+
+/** One system WebView for a normal tab. Cookies and form data never cross to Gecko. */
+@SuppressLint("SetJavaScriptEnabled")
+class BlinkPage(
+    private val browser: Browser,
+    private val tab: Tab,
+    private val scope: CoroutineScope,
+    private val rules: Deferred<LocalRules>
+) {
+    private val wrapper = MutableContextWrapper(browser.getApplication())
+    val view = WebView(wrapper)
+    private val search = BlinkSearch(view, browser, tab, scope)
+    private val mobileAgent = view.settings.userAgentString
+    private var job: Job? = null
+    private var styles: Job? = null
+    private var closed = false
+    @Volatile private var top = ""
+    @Volatile private var filter: LocalRules? = null
+    private val shield = browser.shield
+    private val current get() = !closed && tab.blink === this
+
+    init {
+        check(!tab.privateMode)
+        with(view) {
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            isSaveEnabled = false
+            settings.apply {
+                allowFileAccess = false
+                allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                javaScriptCanOpenWindowsAutomatically = false
+                domStorageEnabled = true
+                safeBrowsingEnabled = true
+                setSupportMultipleWindows(false)
+                builtInZoomControls = true
+                displayZoomControls = false
+                mediaPlaybackRequiresUserGesture = true
+                @Suppress("DEPRECATION")
+                setSavePassword(false)
+            }
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+            webViewClient = Client()
+            webChromeClient = Chrome()
+            setOnLongClickListener {
+                val result = hitTestResult
+                val extra = result.extra
+                val link = Address.external(extra)
+                if (!current || !browser.pageCanPrompt(tab)) false
+                else if (result.type == WebView.HitTestResult.IMAGE_TYPE || result.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+                    val originalUrl = tab.url
+                    val linked = result.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                    val callback = android.os.Handler(android.os.Looper.getMainLooper()) { message ->
+                        if (current && browser.pageCanPrompt(tab) && tab.url == originalUrl) {
+                            val data = message.data
+                            val href = if (linked) Address.external(data.getString("url")) ?: link else null
+                            val src = data.getString("src")?.takeIf { it.isNotBlank() } ?: extra?.takeIf { !linked }
+                            val target = ImageTarget.from(src,data.getString("title"),
+                                href?.let { Link(Address.originLabel(it),it) },tab.url,settings.userAgentString)
+                            when {
+                                target != null -> browser.showImage(target)
+                                href != null -> {
+                                    browser.contextLink = Link(Address.originLabel(href),href)
+                                    browser.panel = Panel.LINK
+                                }
+                                else -> browser.notifyUser("这张图片没有可读取的原图地址")
+                            }
+                        }
+                        true
+                    }
+                    requestFocusNodeHref(callback.obtainMessage())
+                    true
+                } else if (link != null) {
+                    browser.contextLink = Link(Address.originLabel(link), link)
+                    browser.panel = Panel.LINK
+                    true
+                } else false
+            }
+            setDownloadListener { url, ua, disposition, mime, _ ->
+                if (current && browser.tab === tab && !tab.home && browser.foreground) {
+                    tab.loading = false
+                    browser.requestWebDownload(url, ua, disposition, mime)
+                }
+            }
+        }
+        configure()
+    }
+
+    fun configure() {
+        configureSearch()
+        view.settings.apply {
+            textZoom = browser.library.font
+            javaScriptEnabled = tab.scripts
+            useWideViewPort = true
+            loadWithOverviewMode = tab.desktop
+            userAgentString = if (tab.desktop)
+                mobileAgent.replace(Regex("\\(Linux;[^)]+\\)"), "(X11; Linux x86_64)").replace(" Mobile", "")
+                else mobileAgent
+        }
+    }
+    fun configureSearch() = search.configure()
+
+    fun attach(context: Context): WebView {
+        wrapper.baseContext = context
+        if (browser.foreground) view.onResume()
+        return view
+    }
+
+    fun detach() {
+        if (!closed) view.onPause()
+        wrapper.baseContext = browser.getApplication()
+    }
+
+    fun navigate(url: String) {
+        configureSearch()
+        job?.cancel()
+        job = scope.launch {
+            val data = try { rules.await() } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { browser.notifyUser("本地过滤规则加载失败"); null }
+            if (!current) return@launch
+            filter = data
+            top = shield.host(url)
+            view.loadUrl(url)
+        }
+    }
+
+    fun savePdf(context: Context) {
+        val manager = context.getSystemService(PrintManager::class.java)
+        val name = fileName(tab.page.title)
+        runCatching { manager.print(name, view.createPrintDocumentAdapter(name), PrintAttributes.Builder().build()) }
+            .onFailure { browser.notifyUser("系统打印服务不可用") }
+    }
+
+    fun close() {
+        if (closed) return
+        closed = true
+        search.close()
+        job?.cancel()
+        styles?.cancel()
+        view.stopLoading()
+        view.onPause()
+        if (!view.isAttachedToWindow) view.destroy()
+        else view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                v.removeOnAttachStateChangeListener(this)
+                android.os.Handler(android.os.Looper.getMainLooper()).post { view.destroy() }
+            }
+        })
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (request.isForMainFrame && !tab.allowsNavigation(request.url.toString())) return true
+            val web = request.url.scheme in setOf("https", "http")
+            if (!web && request.isForMainFrame && request.hasGesture()) browser.notifyUser("已阻止外部跳转")
+            return !web
+        }
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val host = top
+            if (request.isForMainFrame || !shield.activeFor(host) || filter?.blocks(request.url.toString(), host) != true) return null
+            view.post { if (current) shield.record() }
+            return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
+                mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(byteArrayOf()))
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            if (!current) return
+            search.stop()
+            browser.pageStarting(tab, url)
+            top = shield.host(url)
+            tab.loading = true
+            tab.secure = false
+            tab.error = null
+            tab.title = ""
+            tab.progress = 5
+            styles?.cancel()
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            if (!current || Address.external(url) == null) return
+            browser.pageLocation(tab, url)
+            if (!tab.loading) search.committed(url)
+            tab.back = view.canGoBack()
+            tab.forward = view.canGoForward()
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            if (!current) return
+            search.committed(url)
+            if (!tab.scripts || !shield.activeFor(top)) return
+            val host = top
+            styles = scope.launch {
+                val css = withContext(Dispatchers.Default) { JSONObject.quote(filter?.style(host).orEmpty()) }
+                if (current && view.url == url && shield.activeFor(host)) {
+                    // General cosmetic rules are CSS-only. Search handling lives in BlinkSearch.
+                    view.evaluateJavascript("""(() => {if (location.hostname!==${JSONObject.quote(host)})return;
+                        const style=document.createElement('style'); style.textContent=$css;
+                        document.documentElement.appendChild(style);})()""", null)
+                }
+            }
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            if (!current || view.url != url) return
+            tab.loading = false
+            tab.back = view.canGoBack()
+            tab.forward = view.canGoForward()
+            if (tab.error != null || Address.external(url) == null) return
+            browser.pageLocation(tab, url)
+            search.committed(url)
+            tab.title = view.title.orEmpty().take(180)
+            tab.secure = url.startsWith("https://") && view.certificate != null
+            if (!tab.supplemental) {
+                browser.library.visit(tab.page)
+                browser.persist()
+            }
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (current && request.isForMainFrame) {
+                tab.url = request.url.toString()
+                tab.loading = false
+                tab.secure = false
+                tab.error = "系统内核无法加载网页，请检查网络或切回 Gecko。"
+            }
+        }
+
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            if (current && error.url == view.url) {
+                tab.error = "无法验证网站的安全证书，已停止连接。"
+                tab.secure = false
+                tab.loading = false
+            }
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            if (current) {
+                tab.blink = null
+                tab.loading = false
+                tab.secure = false
+                tab.error = "系统网页进程已退出，请重新加载。"
+                close()
+            }
+            return true
+        }
+    }
+
+    private inner class Chrome : WebChromeClient() {
+        private fun suppressWhenHidden(result: JsResult): Boolean {
+            if (current && browser.pageCanPrompt(tab)) return false
+            result.cancel()
+            return true
+        }
+        override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult) =
+            suppressWhenHidden(result)
+        override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult) =
+            suppressWhenHidden(result)
+        override fun onJsPrompt(view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult) =
+            suppressWhenHidden(result)
+        override fun onJsBeforeUnload(view: WebView, url: String, message: String, result: JsResult) =
+            suppressWhenHidden(result)
+
+        override fun onReceivedTitle(view: WebView, title: String?) {
+            if (current) tab.title = title.orEmpty().take(180)
+        }
+        override fun onProgressChanged(view: WebView, newProgress: Int) {
+            if (current) tab.progress = newProgress
+        }
+        override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+    }
+}

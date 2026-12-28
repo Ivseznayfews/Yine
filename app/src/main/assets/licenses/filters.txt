@@ -1,0 +1,19 @@
+本地广告过滤数据 / Local filter data
+Copyright The EasyList authors (https://easylist.to/) and EasyList China contributors.
+Creative Commons Attribution-ShareAlike 3.0 Unported
+https://creativecommons.org/licenses/by-sa/3.0/
+Licence notice: https://easylist.to/pages/licence.html
+
+Sources, retrieved 2026-12-27
+EasyList 202612271248 https://easylist.to/easylist/easylist.txt
+EasyPrivacy 202612271245 https://easylist.to/easylist/easyprivacy.txt
+EasyList China https://github.com/easylist/easylistchina/blob/master/easylistchina.txt
+
+Modifications by Yine: selected domains, third-party hosts, URL paths and
+cosmetic rules, normalized syntax, removed duplicates, added local patterns.
+Generated blocker/rules.js data is distributed under the same CC BY-SA 3.0
+licence. The compilation script is tools/compile_filters.py. No endorsement
+by the authors is implied. The browser does not fetch subscriptions at runtime.
+8db7d97d6652905f2499e1cf0bb751b6367c53ed874490ceebd844513656fde1  easylist.txt
+aa74ddb3c724b9976839dde71823c0213db499b8dd7e09b9213ae34ed2f8f029  easylistchina.txt
+d33acfc5ad9b6be929812bf73ccfc0726029b987d680c3a2ca4e4a7c3265e0d4  easyprivacy.txt
