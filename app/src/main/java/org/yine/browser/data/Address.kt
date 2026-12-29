@@ -14,6 +14,18 @@ enum class SearchEngine(val label: String, private val base: String) {
 }
 
 object Address {
+    fun sameOrigin(first: String, second: String): Boolean {
+        val a = URI(external(first) ?: return false)
+        val b = URI(external(second) ?: return false)
+        fun port(uri: URI) = if (uri.port != -1) uri.port else if (uri.scheme == "https") 443 else 80
+        return a.scheme == b.scheme && a.host != null && a.host == b.host && port(a) == port(b)
+    }
+
+    fun requiresUpgrade(url: String): Boolean {
+        if (!url.startsWith("http://",true)) return false
+        val host = runCatching { URI(url).host?.lowercase() }.getOrNull()
+        return host !in setOf("localhost","127.0.0.1","[::1]")
+    }
     private val protocol = Regex("^[a-zA-Z][a-zA-Z0-9+.\\-]*:")
     private val hostPort = Regex("^[^/?#:@]+:[0-9]+([/?#].*)?$")
     private val control = Regex("[\\p{Cc}\\p{Cf}]")

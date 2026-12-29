@@ -33,6 +33,29 @@ class Shield private constructor(context: Context) : WebExtension.MessageDelegat
         private set
     var exceptions by mutableStateOf(prefs.getStringSet("exceptions", emptySet()).orEmpty().toSet())
         private set
+    var custom by mutableStateOf(prefs.getStringSet("custom",emptySet()).orEmpty().toSet())
+        private set
+    private var noImages = context.getSharedPreferences("yine", Context.MODE_PRIVATE).getBoolean("block_images",false)
+    fun images(block: Boolean) { noImages=block; push() }
+    fun rules(input: String): Boolean {
+        val names = linkedSetOf<String>()
+        for (line in input.lines().map(String::trim).filter(String::isNotEmpty)) {
+            val domain = line.removePrefix("||").removeSuffix("^").removePrefix("*.").trimEnd('.')
+            val normalized = org.yine.browser.data.Address.web(domain)?.let(::host) ?: return false
+            if ('.' !in normalized || domain.any { it in "/?:#@%" }) return false
+            names.add(normalized)
+            if (names.size > 500) return false
+        }
+        custom = names
+        prefs.edit { putStringSet("custom",names) }
+        push()
+        return true
+    }
+    fun customMatch(host: String): Boolean {
+        val blocked = custom
+        if (blocked.isEmpty()) return false
+        return generateSequence(host.lowercase()) { it.substringAfter('.', "").ifEmpty { null } }.any { it in blocked }
+    }
     var hits by mutableIntStateOf(0)
         private set
     var ruleCount by mutableIntStateOf(0)
@@ -97,16 +120,26 @@ class Shield private constructor(context: Context) : WebExtension.MessageDelegat
         this.extension = extension
         pending.forEach { (session, listener) ->
             session.webExtensionController.setMessageDelegate(extension, listener, "yineSearch")
+            session.webExtensionController.setMessageDelegate(extension, listener, "yinePage")
         }
         pending.clear()
         extension.setMessageDelegate(this, "yineShield")
     }
 
-    fun attachSearch(session: GeckoSession, state: SearchState, library: Library, supplemental: Boolean) {
+    fun attachSearch(session: GeckoSession, owner: Tab, library: Library) {
+        val state = owner.search
+        val supplemental = owner.supplemental
         val receiver = object : WebExtension.MessageDelegate {
             // One-way paging commands only. Snapshots still pass through onMessage and SearchBatch.read.
             override fun onConnect(port: WebExtension.Port) {
                 val sender = port.sender
+                if (port.name == "yinePage" && sender.webExtension.id == ID && sender.isTopLevel &&
+                    sender.session === session && owner.session === session && !supplemental &&
+                    sender.environmentType == WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT &&
+                    org.yine.browser.data.Address.external(sender.url) != null) {
+                    owner.connection.attach(port)
+                    return
+                }
                 if (port.name != "yineSearch" || sender.webExtension.id != ID || !sender.isTopLevel ||
                     sender.session !== session || sender.environmentType != WebExtension.MessageSender.ENV_TYPE_CONTENT_SCRIPT ||
                     !library.nativeSearch || supplemental) return
@@ -149,7 +182,10 @@ class Shield private constructor(context: Context) : WebExtension.MessageDelegat
             }
         }
         val installed = extension
-        if (installed != null) session.webExtensionController.setMessageDelegate(installed, receiver, "yineSearch")
+        if (installed != null) {
+            session.webExtensionController.setMessageDelegate(installed, receiver, "yineSearch")
+            if (!supplemental) session.webExtensionController.setMessageDelegate(installed, receiver, "yinePage")
+        }
         else pending[session] = receiver
     }
     override fun onConnect(port: WebExtension.Port) {
@@ -174,6 +210,7 @@ class Shield private constructor(context: Context) : WebExtension.MessageDelegat
         }
     }
     private fun push() {
-        port?.postMessage(JSONObject().put("enabled", enabled).put("exceptions", JSONArray(exceptions.toList())))
+        port?.postMessage(JSONObject().put("enabled", enabled).put("exceptions", JSONArray(exceptions.toList()))
+            .put("custom",JSONArray(custom.toList())).put("noImages",noImages))
     }
 }

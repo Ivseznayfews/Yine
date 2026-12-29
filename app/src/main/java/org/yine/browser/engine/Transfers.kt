@@ -30,6 +30,7 @@ class Transfer(val name: String, val type: String, val length: Long, val source:
     var bytes by mutableLongStateOf(0L)
     var job: Job? = null
     var pickerLaunched = false
+    var paused by mutableStateOf(false)
 }
 
 fun fileName(input: String): String = input.replace(Regex("""[\p{Cc}\p{Cf}/\\:*?"<>|]"""), "_")
@@ -73,6 +74,7 @@ class Transfers(private val context: Context, private val scope: CoroutineScope,
     }
 
     fun forget(file: SavedFile) = update(saved - file)
+    fun clearRecords() = update(emptyList())
 
     fun offer(response: WebResponse, privateMode: Boolean) {
         val stream = response.body ?: return notify("无法读取下载内容")
@@ -110,6 +112,7 @@ class Transfers(private val context: Context, private val scope: CoroutineScope,
                             val buf = ByteArray(64 * 1024)
                             while (true) {
                                 ensureActive()
+                                while (file.paused) kotlinx.coroutines.delay(180)
                                 val n = input.read(buf)
                                 if (n < 0) break
                                 output.write(buf, 0, n)

@@ -25,109 +25,46 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun TabList(browser: Browser) {
-    val list = rememberLazyListState(browser.tabs.indexOf(browser.tab).coerceAtLeast(0))
-    Column(Modifier.fillMaxWidth()) {
-        LazyColumn(Modifier.weight(1f, fill = false), state = list, verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            items(browser.tabs) { tab ->
-                val current = tab === browser.tab
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                    .background(if (current) colors.primaryContainer else colors.surface)
-                    .clickable { browser.select(tab) }.padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    when {
-                        tab.privateMode -> RoundGlyph(R.drawable.ic_hat_glasses)
-                        tab.home -> Brand(39.dp)
-                        else -> SiteIcon(tab.page)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Line(if (tab.home) (if (tab.privateMode) "无痕标签" else "伊涅首页") else tab.page.title)
-                        Line(if (tab.home) (if (current) "当前标签" else "新标签") else Address.originLabel(tab.url),
-                            secondary = true)
-                    }
-                    if (current) Glyph(R.drawable.ic_check, "当前标签", 18.dp, colors.primary)
-                    Action(R.drawable.ic_x, "关闭标签", colors.onSurfaceVariant, size = 19.dp) { browser.close(tab) }
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            FilledTonalButton({ browser.newTab(true) }, Modifier.weight(1f).height(48.dp)) {
-                Glyph(R.drawable.ic_hat_glasses, size = 19.dp, tint = colors.onPrimaryContainer)
-                Spacer(Modifier.width(7.dp))
-                Text("无痕标签")
-            }
-            Button({ browser.newTab(false) }, Modifier.weight(1f).height(48.dp)) {
-                Glyph(R.drawable.ic_plus, size = 19.dp, tint = colors.onPrimary)
-                Spacer(Modifier.width(6.dp))
-                Text("普通标签")
-            }
-        }
-    }
-}
-
-@Composable
-fun LibraryList(browser: Browser, bookmarks: Boolean) {
-    val items = if (bookmarks) browser.library.bookmarks else browser.library.history
-    var filter by remember { mutableStateOf("") }
-    val matches = items.filter { it.title.contains(filter, true) || it.url.contains(filter, true) }
-    val time = remember { DateTimeFormatter.ofPattern("MM/dd HH:mm").withZone(ZoneId.systemDefault()) }
-    if (items.isEmpty()) {
-        if (bookmarks) EmptyState(R.drawable.ic_bookmark, "还没有书签", "浏览时打开工具箱，轻点「添加书签」")
-        else EmptyState(R.drawable.ic_history, "暂无历史记录", "普通标签中访问的网页会出现在这里")
-        return
-    }
-    Column(Modifier.fillMaxWidth()) {
-        if (items.size > 5 || filter.isNotEmpty()) {
-            OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                placeholder = { Text("按名称或网址搜索") }, singleLine = true, shape = RoundedCornerShape(20.dp),
-                leadingIcon = { Glyph(R.drawable.ic_search) })
-        }
-        if (matches.isEmpty()) EmptyState(R.drawable.ic_search_x, "没有找到", "试试其他关键词")
-        LazyColumn(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(colors.surface)) {
-            items(matches, key = { it.url }) { link ->
-                Row(Modifier.fillMaxWidth().combinedClickable(onClick = { browser.navigate(link.url) }, onLongClick = {
-                    browser.contextLink = link
-                    browser.panel = Panel.LINK
-                }).padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SiteIcon(link)
-                    Column(Modifier.weight(1f)) {
-                        Line(link.title)
-                        val stamp = if (bookmarks) "" else "  ·  ${time.format(Instant.ofEpochMilli(link.time))}"
-                        Line(Address.originLabel(link.url) + stamp, secondary = true)
-                    }
-                    Action(R.drawable.ic_x, if (bookmarks) "移除书签" else "删除记录", colors.onSurfaceVariant, size = 18.dp) {
-                        if (bookmarks) browser.library.unbookmark(link.url) else browser.library.forget(link)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun Downloads(browser: Browser, actions: Actions) {
     val transfers = browser.transfers
     fun size(bytes: Long) = Formatter.formatShortFileSize(actions.context, bytes)
     val active = transfers.active.filter { !it.privateMode || browser.tab.privateMode }
+    var filter by remember { mutableStateOf("") }
+    var largeFirst by remember { mutableStateOf(false) }
+    val files = transfers.saved.filter { it.name.contains(filter,true) || it.type.contains(filter,true) }
     if (transfers.saved.isEmpty() && active.isEmpty()) {
         EmptyState(R.drawable.ic_folder_down, "暂无下载", "在网页中下载文件或在工具箱中保存 PDF")
+        FilledTonalButton(actions::downloads,Modifier.fillMaxWidth()) { Text("打开系统下载管理器") }
         return
     }
     LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                TextButton(actions::downloads) { Text("系统下载管理器") }
+                TextButton({ largeFirst = !largeFirst }) { Text(if (largeFirst) "按大小排序" else "按时间排序") }
+            }
+            if (transfers.saved.size > 3) FilterInput(filter,"搜索文件名或格式") { filter=it }
+        }
         items(active) { file ->
             Group {
                 Setting(R.drawable.ic_download, file.name, size(file.bytes) +
                     if (file.length > 0) " / ${size(file.length)}" else " · 保存中",
-                    trailing = { Action(R.drawable.ic_x, "取消下载") { transfers.cancel(file) } }) {}
+                    trailing = { Row {
+                        Action(if (file.paused) R.drawable.ic_arrow_right else R.drawable.ic_pause,
+                            if (file.paused) "继续下载" else "暂停下载",size=18.dp) { file.paused = !file.paused }
+                        Action(R.drawable.ic_x, "取消下载") { transfers.cancel(file) }
+                    } }) { file.paused = !file.paused }
                 if (file.length > 0) LinearProgressIndicator({ (file.bytes.toFloat() / file.length).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
                 else LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
-        items(transfers.saved) { file ->
+        items(if (largeFirst) files.sortedByDescending { it.bytes } else files) { file ->
             Group {
                 Setting(R.drawable.ic_file, file.name, size(file.bytes),
-                    trailing = { Action(R.drawable.ic_x, "移除下载记录") { transfers.forget(file) } }) { actions.open(file) }
+                    trailing = { Row {
+                        Action(R.drawable.ic_share_2,"分享文件",size=18.dp) { actions.shareFile(file) }
+                        Action(R.drawable.ic_x, "移除下载记录") { transfers.forget(file) }
+                    } }) { actions.open(file) }
             }
         }
         item { Text("移除记录不会删除已保存的文件。", fontSize = 12.sp, color = colors.onSurfaceVariant) }
@@ -138,12 +75,16 @@ fun Downloads(browser: Browser, actions: Actions) {
 fun ManagePins(browser: Browser) {
     Text("长按首页图标也可以编辑。最多保留 ${LibraryFormat.MAX_PINS} 个网站。", fontSize = 13.sp, color = colors.onSurfaceVariant)
     Group {
-        browser.library.pins.forEach { pin ->
+        browser.library.pins.forEachIndexed { index, pin ->
             Row(Modifier.fillMaxWidth().clickable { browser.editing = pin; browser.panel = Panel.EDIT_PIN }
                 .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SiteIcon(pin, 35.dp)
                 Line(pin.title, Modifier.weight(1f))
+                if (browser.library.pins.size > 1) {
+                    Action(R.drawable.ic_chevron_up,"前移快捷访问",enabled=index>0) { browser.library.movePin(index,-1) }
+                    Action(R.drawable.ic_chevron_down,"后移快捷访问",enabled=index<browser.library.pins.lastIndex) { browser.library.movePin(index,1) }
+                }
                 Action(R.drawable.ic_pencil, "编辑${pin.title}", colors.onSurfaceVariant, size = 17.dp) {
                     browser.editing = pin
                     browser.panel = Panel.EDIT_PIN

@@ -9,6 +9,9 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.view.View
 import android.webkit.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.yine.browser.data.Address
@@ -25,6 +28,17 @@ class BlinkPage(
 ) {
     private val wrapper = MutableContextWrapper(browser.getApplication())
     val view = WebView(wrapper)
+    var fullscreenView by mutableStateOf<View?>(null)
+        private set
+    private var fullCallback: WebChromeClient.CustomViewCallback? = null
+
+    fun exitFullScreen() {
+        val callback = fullCallback ?: return
+        fullCallback = null
+        fullscreenView = null
+        tab.fullScreen = false
+        runCatching { callback.onCustomViewHidden() }
+    }
     private val search = BlinkSearch(view, browser, tab, scope)
     private val mobileAgent = view.settings.userAgentString
     private var job: Job? = null
@@ -47,7 +61,7 @@ class BlinkPage(
                 javaScriptCanOpenWindowsAutomatically = false
                 domStorageEnabled = true
                 safeBrowsingEnabled = true
-                setSupportMultipleWindows(false)
+                setSupportMultipleWindows(true)
                 builtInZoomControls = true
                 displayZoomControls = false
                 mediaPlaybackRequiresUserGesture = true
@@ -106,6 +120,7 @@ class BlinkPage(
         view.settings.apply {
             textZoom = browser.library.font
             javaScriptEnabled = tab.scripts
+            blockNetworkImage = browser.library.blockImages
             useWideViewPort = true
             loadWithOverviewMode = tab.desktop
             userAgentString = if (tab.desktop)
@@ -148,6 +163,8 @@ class BlinkPage(
 
     fun close() {
         if (closed) return
+        exitFullScreen()
+        browser.uploads.dismiss(tab)
         closed = true
         search.close()
         job?.cancel()
@@ -168,13 +185,18 @@ class BlinkPage(
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (request.isForMainFrame && !tab.allowsNavigation(request.url.toString())) return true
             val web = request.url.scheme in setOf("https", "http")
-            if (!web && request.isForMainFrame && request.hasGesture()) browser.notifyUser("已阻止外部跳转")
+            if (request.isForMainFrame && browser.library.httpsOnly && Address.requiresUpgrade(request.url.toString())) {
+                if (current && browser.tab === tab) browser.notifyUser("仅 HTTPS 模式已阻止未加密跳转")
+                return true
+            }
+            if (current && !web && request.isForMainFrame && request.hasGesture()) browser.externalLink(tab,request.url.toString())
             return !web
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val host = top
-            if (request.isForMainFrame || !shield.activeFor(host) || filter?.blocks(request.url.toString(), host) != true) return null
+            if (request.isForMainFrame || !shield.activeFor(host)) return null
+            if (!shield.customMatch(request.url.host.orEmpty()) && filter?.blocks(request.url.toString(),host)!=true) return null
             view.post { if (current) shield.record() }
             return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                 mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(byteArrayOf()))
@@ -182,6 +204,7 @@ class BlinkPage(
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             if (!current) return
+            exitFullScreen()
             search.stop()
             browser.pageStarting(tab, url)
             top = shield.host(url)
@@ -195,6 +218,7 @@ class BlinkPage(
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             if (!current || Address.external(url) == null) return
+            if (!tab.supplemental) updateJourney(view)
             browser.pageLocation(tab, url)
             if (!tab.loading) search.committed(url)
             tab.back = view.canGoBack()
@@ -228,8 +252,20 @@ class BlinkPage(
             tab.title = view.title.orEmpty().take(180)
             tab.secure = url.startsWith("https://") && view.certificate != null
             if (!tab.supplemental) {
+                updateJourney(view)
                 browser.library.visit(tab.page)
                 browser.persist()
+            }
+        }
+
+        private fun updateJourney(view: WebView) {
+            val entries = view.copyBackForwardList()
+            tab.journeyIndex = entries.currentIndex
+            val start = (entries.currentIndex - 50).coerceAtLeast(0)
+            tab.journey = (start until minOf(start+101,entries.size)).mapNotNull { i ->
+                val item = entries.getItemAtIndex(i) ?: return@mapNotNull null
+                val url = Address.external(item.url) ?: return@mapNotNull null
+                i to Link(Address.safeTitle(item.title.orEmpty(),url),url)
             }
         }
 
@@ -264,6 +300,46 @@ class BlinkPage(
     }
 
     private inner class Chrome : WebChromeClient() {
+        override fun onShowFileChooser(webView: WebView, callback: ValueCallback<Array<android.net.Uri>>,
+                                       params: FileChooserParams): Boolean {
+            if (!current || webView !== view) callback.onReceiveValue(null)
+            else browser.uploads.offer(tab,this@BlinkPage,callback,params)
+            return true
+        }
+
+        override fun onShowCustomView(custom: View, callback: CustomViewCallback) {
+            if (!current || !browser.pageCanPrompt(tab) || fullCallback != null || custom.parent != null) {
+                callback.onCustomViewHidden()
+                return
+            }
+            fullscreenView = custom
+            fullCallback = callback
+            tab.fullScreen = true
+        }
+        override fun onHideCustomView() = exitFullScreen()
+
+        override fun onCreateWindow(webView: WebView, isDialog: Boolean, isUserGesture: Boolean,
+                                    resultMsg: android.os.Message): Boolean {
+            if (!current || webView !== view || !isUserGesture || browser.library.blockPopups ||
+                !browser.pageCanPrompt(tab) || tab.fullScreen) return false
+            val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+            val child = browser.newTab(false) ?: return false
+            child.system = true
+            child.scripts = tab.scripts
+            child.desktop = tab.desktop
+            val next = runCatching { BlinkPage(browser,child,scope,rules) }.getOrNull()
+            if (next == null) { browser.close(child); return false }
+            next.filter = filter
+            child.blink = next
+            child.home = false
+            child.loading = true
+            transport.webView = next.view
+            resultMsg.sendToTarget()
+            return true
+        }
+        override fun onCloseWindow(window: WebView) {
+            if (current && window === view && browser.pageCanPrompt(tab) && browser.tabs.size > 1) browser.close(tab)
+        }
         private fun suppressWhenHidden(result: JsResult): Boolean {
             if (current && browser.pageCanPrompt(tab)) return false
             result.cancel()
@@ -284,6 +360,31 @@ class BlinkPage(
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             if (current) tab.progress = newProgress
         }
-        override fun onPermissionRequest(request: PermissionRequest) = request.deny()
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val requested = request.resources.toSet()
+            val names = requested.mapNotNull {
+                when (it) {
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> android.Manifest.permission.CAMERA
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> android.Manifest.permission.RECORD_AUDIO
+                    else -> null
+                }
+            }.toSet()
+            if (!current || names.size != requested.size || requested.isEmpty()) return request.deny()
+            browser.webPermissions.ask(tab,request.origin.toString(),names,request) {
+                if (it && current) request.grant(requested.toTypedArray()) else request.deny()
+            }
+        }
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+            browser.webPermissions.cancel(tab,request)
+        }
+        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+            if (!current) return callback.invoke(origin,false,false)
+            browser.webPermissions.ask(tab,origin,setOf(android.Manifest.permission.ACCESS_COARSE_LOCATION),callback) {
+                callback.invoke(origin,it && current,false)
+            }
+        }
+        override fun onGeolocationPermissionsHidePrompt() {
+            if (browser.webPermissions.request?.key is GeolocationPermissions.Callback) browser.webPermissions.cancel(tab)
+        }
     }
 }

@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "伊涅 · 本地过滤",
-  "version": "1.3.4",
+  "version": "1.4.1",
   "browser_specific_settings": {
     "gecko": {
       "id": "shield@yine.local"
@@ -23,6 +23,12 @@
     "persistent": true
   },
   "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["article.js", "article-gecko.js"],
+      "all_frames": false,
+      "run_at": "document_end"
+    },
     {
       "matches": [
         "http://*/*",

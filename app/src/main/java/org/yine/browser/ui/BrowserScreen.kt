@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +54,9 @@ fun BrowserScreen(browser: Browser) {
     val tab = browser.tab
     val context = LocalContext.current
     val actions = rememberActions(browser)
+    val permissions = browser.webPermissions
+    val systemPermissions = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { permissions.systemResult() }
     val panel = browser.panel
     LaunchedEffect(browser) {
         browser.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
@@ -60,14 +65,28 @@ fun BrowserScreen(browser: Browser) {
         browser.back()
     }
     YineTheme(browser.library.scheme, tab.privateMode) {
-        WindowStyle(tab.fullScreen, panel == Panel.VAULT || panel == Panel.SCAN || tab.privateMode || (panel == Panel.TABS && browser.tabs.any { it.privateMode }))
+        val readingNight = if (panel == Panel.NOVEL || panel == Panel.READER) when (browser.reader.shelf.theme) {
+            1,2 -> false
+            3 -> true
+            else -> LocalNight.current
+        } else LocalNight.current
+        WindowStyle(tab.fullScreen || tab.immersive || (panel == Panel.NOVEL && !browser.novel.showControls),
+            panel == Panel.VAULT || panel == Panel.SCAN || tab.privateMode ||
+            (panel in listOf(Panel.TABS, Panel.TAB_ACTIONS, Panel.CLOSE_ALL) && browser.tabs.any { it.privateMode }), readingNight)
         Box(Modifier.fillMaxSize().background(colors.background).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) {
-            val frame = if (tab.fullScreen) Modifier else Modifier.navigationBarsPadding().imePadding()
+            val frame = if (tab.fullScreen || tab.immersive) Modifier.imePadding() else Modifier.navigationBarsPadding().imePadding()
             Column(frame.fillMaxSize()) {
                 if (tab.home) Home(browser, actions.scan, Modifier.weight(1f))
                 else {
-                    val page = if (tab.fullScreen) Modifier else Modifier.statusBarsPadding()
-                    Box(page.fillMaxWidth().weight(1f)) {
+                    val top = browser.library.topAddress && !tab.fullScreen && !tab.immersive
+                    if (top) Column(Modifier.fillMaxWidth().background(colors.surface).statusBarsPadding().padding(bottom=7.dp)) {
+                        AddressBar(browser)
+                    }
+                    val page = if (tab.fullScreen || tab.immersive || top) Modifier else Modifier.statusBarsPadding()
+                    Box(page.fillMaxWidth().weight(1f).onGloballyPositioned {
+                        val bounds=it.boundsInWindow()
+                        tab.pageBounds=android.graphics.Rect(bounds.left.toInt(),bounds.top.toInt(),bounds.right.toInt(),bounds.bottom.toInt())
+                    }) {
                         val session = tab.session
                         if (tab.error != null) {
                             Column(Modifier.align(Alignment.Center).padding(20.dp).verticalScroll(rememberScrollState()),
@@ -82,21 +101,36 @@ fun BrowserScreen(browser: Browser) {
                                 AndroidView(factory = blink::attach, modifier = Modifier.fillMaxSize(),
                                     onRelease = { blink.detach() }, update = { it.coveredBySearch(tab.search.showing) })
                             }
-                        } else if (session != null) PageView(session, tab.search.showing)
+                        } else if (session != null) PageView(tab,session, tab.search.showing)
                         if (tab.error == null && tab.search.showing) {
                             tab.search.page?.let { NativeResults(browser, it) }
                         }
                     }
                 }
-                if (!tab.fullScreen) {
+                if (!tab.fullScreen && !tab.immersive) {
                     if (panel == Panel.FIND) {
                         if (!tab.search.showing || tab.error != null) FindBar(browser)
                     }
                     else if (panel != Panel.SEARCH && (tab.home || !WindowInsets.isImeVisible)) Toolbar(browser)
                 }
             }
+            if (tab.immersive && !tab.fullScreen) {
+                Row(Modifier.align(Alignment.BottomEnd).padding(14.dp).clip(CircleShape)
+                    .background(colors.surface.copy(alpha=.96f)).clickable { tab.immersive=false }
+                    .padding(horizontal=16.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Text(Address.originLabel(tab.url),fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,
+                        modifier=Modifier.widthIn(max=180.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Glyph(R.drawable.ic_expand,"退出沉浸浏览",18.dp,colors.primary)
+                }
+            }
+            if (tab.fullScreen) tab.blink?.fullscreenView?.let { custom ->
+                key(custom) { AndroidView(factory = { custom },modifier = Modifier.fillMaxSize().background(Color.Black)) }
+            }
             when (panel) {
                 Panel.SCAN -> ScanScreen(browser, actions)
+                Panel.READER -> ReaderScreen(browser,actions)
+                Panel.NOVEL -> NovelScreen(browser)
                 Panel.VAULT -> VaultScreen(browser)
                 Panel.SEARCH -> SearchScreen(browser, actions)
                 null, Panel.FIND -> Unit
@@ -105,15 +139,32 @@ fun BrowserScreen(browser: Browser) {
             browser.prompts.current?.let { request ->
                 key(request) { PromptDialog(browser, actions, request) }
             }
+            browser.uploads.pending?.let { file ->
+                AlertDialog(onDismissRequest={ browser.uploads.dismiss() },
+                    title={ Text(Address.originLabel(file.url)) },
+                    text={ Text("网页要选择${if (file.multiple) "一个或多个文件" else "文件"}。选中的内容可由该网页读取。") },
+                    confirmButton={ TextButton({ actions.blinkUpload(file) }) { Text("选择文件") } },
+                    dismissButton={ TextButton({ browser.uploads.dismiss() }) { Text("取消") } })
+            }
+            permissions.request?.let { grant ->
+                LaunchedEffect(grant) { grant.shown() }
+                AlertDialog(onDismissRequest={ permissions.cancel() },
+                    title={ Text(if (grant.deviceOnly) "申请系统权限" else "允许网页使用${grant.label}？") },
+                    text={ Text(Address.originLabel(grant.url) + "\n\n" + if (grant.deviceOnly)
+                        "伊涅需要先获得${grant.label}权限。网站使用时会单独询问。" else
+                        "只允许本次请求。切换标签或进入后台时会结束此页面，未提交的内容可能丢失。") },
+                    confirmButton={ TextButton({ permissions.allow(grant) { systemPermissions.launch(it) } }) {
+                        Text(if (grant.deviceOnly) "继续" else "本次允许") } },
+                    dismissButton={ TextButton({ permissions.cancel() }) { Text("拒绝") } })
+            }
         }
     }
 }
 
 @Composable
-private fun WindowStyle(full: Boolean, secure: Boolean) {
+private fun WindowStyle(full: Boolean, secure: Boolean, night: Boolean) {
     val window = LocalActivity.current?.window ?: return
     val view = LocalView.current
-    val night = LocalNight.current
     DisposableEffect(window, full, secure, night) {
         val controller = WindowCompat.getInsetsController(window, view)
         controller.isAppearanceLightStatusBars = !night
@@ -136,12 +187,13 @@ private fun View.coveredBySearch(covered: Boolean) {
 }
 
 @Composable
-private fun PageView(session: GeckoSession, covered: Boolean) {
+private fun PageView(tab: org.yine.browser.engine.Tab, session: GeckoSession, covered: Boolean) {
     AndroidView(
         modifier = Modifier.fillMaxSize(),
         factory = { context -> GeckoView(context).apply { isSaveEnabled = false } },
         onRelease = { it.releaseSession() },
         update = { view ->
+            tab.display = java.lang.ref.WeakReference(view)
             if (view.session !== session) {
                 view.releaseSession()
                 view.setAutofillEnabled(false)
@@ -154,56 +206,68 @@ private fun PageView(session: GeckoSession, covered: Boolean) {
 }
 
 @Composable
+private fun AddressBar(browser: Browser) {
+    val t = browser.tab
+    if (t.loading) LinearProgressIndicator(progress = { t.progress / 100f },
+        modifier = Modifier.fillMaxWidth().height(2.dp), color = colors.primary, trackColor = colors.surfaceVariant)
+    else Spacer(Modifier.height(2.dp))
+    Row(Modifier.padding(horizontal = 12.dp).padding(top = 6.dp).fillMaxWidth()
+        .clip(CircleShape).background(colors.surfaceVariant).height(46.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Action(when {
+            t.privateMode -> R.drawable.ic_hat_glasses
+            t.secure -> R.drawable.ic_lock_keyhole
+            else -> R.drawable.ic_info
+        }, "网站信息", if (t.secure) colors.tertiary else colors.onSurfaceVariant, size = 18.dp) {
+            browser.panel = Panel.SITE
+        }
+        if (t.system) Text("Blink", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.primary,
+            modifier = Modifier.clip(CircleShape).background(colors.primaryContainer)
+                .clickable { browser.panel = Panel.ENGINE }.padding(horizontal = 8.dp, vertical = 4.dp))
+        if (t.search.original && t.search.page != null && t.error == null) {
+            TextButton({ t.search.displayWeb(false) }, contentPadding = PaddingValues(horizontal = 7.dp)) {
+                Text("原生", fontSize = 13.sp)
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxHeight().pointerInput(browser,browser.library.swipeTabs) {
+            if (!browser.library.swipeTabs) return@pointerInput
+            var distance = 0f
+            detectHorizontalDragGestures(onDragStart = { distance = 0f },
+                onDragEnd = {
+                    if (distance > 52.dp.toPx()) browser.cycle(-1)
+                    if (distance < -52.dp.toPx()) browser.cycle(1)
+                }) { change, dx -> change.consume(); distance += dx }
+        }.clickable { browser.search() }.semantics { contentDescription = "编辑网址" },
+            contentAlignment = Alignment.Center) {
+            Text(if (browser.library.fullUrl) t.url else Address.originLabel(t.url), fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Action(if (t.loading) R.drawable.ic_x else R.drawable.ic_rotate_cw,
+            if (t.loading) "停止加载" else "刷新", size = 19.dp) {
+            if (t.loading) browser.stopLoading() else browser.reload()
+        }
+    }
+}
+
+@Composable
 private fun Toolbar(browser: Browser) {
     val t = browser.tab
     val night = LocalNight.current
     Column(Modifier.background(colors.surface).fillMaxWidth()) {
-        if (!t.home) {
-            if (t.loading) LinearProgressIndicator(progress = { t.progress / 100f },
-                modifier = Modifier.fillMaxWidth().height(2.dp), color = colors.primary, trackColor = colors.surfaceVariant)
-            else Spacer(Modifier.height(2.dp))
-            Row(Modifier.padding(horizontal = 12.dp).padding(top = 6.dp).fillMaxWidth()
-                .clip(CircleShape).background(colors.surfaceVariant).height(46.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Action(when {
-                    t.privateMode -> R.drawable.ic_hat_glasses
-                    t.secure -> R.drawable.ic_lock_keyhole
-                    else -> R.drawable.ic_info
-                }, "网站信息", if (t.secure) colors.tertiary else colors.onSurfaceVariant, size = 18.dp) {
-                    browser.panel = Panel.SITE
-                }
-                if (t.system) Text("Blink", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.primary,
-                    modifier = Modifier.clip(CircleShape).background(colors.primaryContainer)
-                        .clickable { browser.panel = Panel.ENGINE }.padding(horizontal = 8.dp, vertical = 4.dp))
-                if (t.search.original && t.search.page != null && t.error == null) {
-                    TextButton({ t.search.displayWeb(false) }, contentPadding = PaddingValues(horizontal = 7.dp)) {
-                        Text("原生", fontSize = 13.sp)
-                    }
-                }
-                Box(Modifier.weight(1f).fillMaxHeight().pointerInput(browser) {
-                    var distance = 0f
-                    detectHorizontalDragGestures(onDragStart = { distance = 0f },
-                        onDragEnd = {
-                            if (distance > 52.dp.toPx()) browser.cycle(-1)
-                            if (distance < -52.dp.toPx()) browser.cycle(1)
-                        }) { change, dx -> change.consume(); distance += dx }
-                }.clickable { browser.search() }.semantics { contentDescription = "编辑网址" },
-                    contentAlignment = Alignment.Center) {
-                    Text(Address.originLabel(t.url), fontSize = 15.sp, fontWeight = FontWeight.Medium,
-                        color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Action(if (t.loading) R.drawable.ic_x else R.drawable.ic_rotate_cw,
-                    if (t.loading) "停止加载" else "刷新", size = 19.dp) {
-                    if (t.loading) browser.stopLoading() else browser.reload()
-                }
-            }
-        } else HorizontalDivider(color = colors.outlineVariant.copy(alpha = .58f))
+        if (!t.home && !browser.library.topAddress) AddressBar(browser)
+        else HorizontalDivider(color = colors.outlineVariant.copy(alpha = .58f))
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceAround, verticalAlignment = Alignment.CenterVertically) {
-            Action(R.drawable.ic_chevron_left, "后退", size = 26.dp,
-                enabled = !t.home || browser.tabs.size > 1 || t.privateMode) { browser.back() }
-            Action(R.drawable.ic_chevron_right, "前进", size = 26.dp,
-                enabled = if (t.home) t.hasEngine else t.forward) { browser.forward() }
+            fun history() { if (!t.home) browser.panel = Panel.JOURNEY }
+            @Composable fun navigation(icon: Int, title: String, enabled: Boolean, action: () -> Unit) {
+                Box(Modifier.size(48.dp).clip(CircleShape).combinedClickable(enabled = enabled || !t.home,
+                    onClick = { if (enabled) action() else history() }, onLongClick = ::history,
+                    onLongClickLabel = "当前标签的浏览记录"),contentAlignment=Alignment.Center) {
+                    Glyph(icon,title,26.dp,colors.onSurface.copy(alpha=if (enabled) 1f else .26f))
+                }
+            }
+            navigation(R.drawable.ic_chevron_left, "后退", !t.home || browser.tabs.size > 1 || t.privateMode, browser::back)
+            navigation(R.drawable.ic_chevron_right, "前进", if (t.home) t.hasEngine else t.forward, browser::forward)
             Box(Modifier.size(46.dp).clip(CircleShape).background(
                 Brush.linearGradient(if (night) listOf(colors.primaryContainer, colors.surfaceVariant)
                 else listOf(Color(0xFF4D83FF), Color(0xFF2A50D6))))

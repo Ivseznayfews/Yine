@@ -17,6 +17,7 @@ import org.yine.browser.engine.Browser
 import org.yine.browser.engine.Panel
 import org.yine.browser.engine.SavedFile
 import org.yine.browser.engine.WebPrompt
+import org.yine.browser.engine.SystemUpload
 
 class Actions(
     val context: Context,
@@ -24,6 +25,7 @@ class Actions(
     val scan: () -> Unit,
     val album: () -> Unit,
     val upload: (WebPrompt) -> Unit,
+    val blinkUpload: (SystemUpload) -> Unit,
 ) {
     fun copy(value: String) {
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("伊涅", value))
@@ -40,6 +42,22 @@ class Actions(
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(file.uri, file.type)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         runCatching { context.startActivity(intent) }.onFailure { browser.notifyUser("找不到文件或没有可打开的应用") }
+    }
+
+    fun shareFile(file: SavedFile) {
+        if (file.uri.scheme != "content") return
+        runCatching {
+            val intent=Intent(Intent.ACTION_SEND).setType(file.type)
+                .putExtra(Intent.EXTRA_STREAM,file.uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.clipData = ClipData.newUri(context.contentResolver,file.name,file.uri)
+            context.startActivity(Intent.createChooser(intent,"分享文件"))
+        }.onFailure { browser.notifyUser("文件已移动或无法分享") }
+    }
+
+    fun downloads() {
+        runCatching { context.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) }
+            .onFailure { browser.notifyUser("找不到系统下载管理器") }
     }
 }
 
@@ -77,9 +95,16 @@ fun rememberActions(browser: Browser): Actions {
         }
     }
     val upload = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val request = browser.prompts.current ?: return@rememberLauncherForActivityResult
+        val owner = browser.uploads.finish() ?: return@rememberLauncherForActivityResult
+        val safe = uris.filter { it.scheme == "content" && !it.authority.isNullOrEmpty() &&
+            it.authority != context.packageName+".images" }.distinct().take(100)
+        if (owner is SystemUpload) {
+            browser.uploads.respond(owner,safe)
+            return@rememberLauncherForActivityResult
+        }
+        val request = owner as? WebPrompt ?: return@rememberLauncherForActivityResult
+        if (request !== browser.prompts.current || request.owner !== browser.tab.session) return@rememberLauncherForActivityResult
         val prompt = request.prompt as? FilePrompt ?: return@rememberLauncherForActivityResult
-        val safe = uris.filter { it.scheme == "content" }
         browser.prompts.respond(request) {
             when {
                 safe.isEmpty() -> prompt.dismiss()
@@ -88,14 +113,20 @@ fun rememberActions(browser: Browser): Actions {
             }
         }
     }
+    fun launch(owner: Any, types: List<String>) {
+        if (!browser.uploads.begin(owner)) return
+        val accepted = types.flatMap { it.split(',') }.map(String::trim)
+            .filter { it.length < 128 && '/' in it }.take(30).ifEmpty { listOf("*/*") }
+        runCatching { upload.launch(accepted.toTypedArray()) }.onFailure {
+            browser.uploads.finish()
+            if (owner is SystemUpload) browser.uploads.dismiss() else browser.prompts.dismiss()
+            browser.notifyUser("无法选择文件")
+        }
+    }
     return Actions(context, browser, scan = { browser.panel = Panel.SCAN }, album = {
         runCatching { scan.launch("image/*") }.onFailure { browser.notifyUser("无法打开相册") }
     }, upload = { request ->
         val prompt = request.prompt as FilePrompt
-        val types = prompt.mimeTypes.orEmpty().filter { '/' in it }.ifEmpty { listOf("*/*") }
-        runCatching { upload.launch(types.toTypedArray()) }.onFailure {
-            browser.prompts.dismiss()
-            browser.notifyUser("无法选择文件")
-        }
-    })
+        launch(request,prompt.mimeTypes.orEmpty().toList())
+    },blinkUpload = { launch(it,it.types.toList()) })
 }

@@ -10,21 +10,38 @@ import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission
 import org.mozilla.geckoview.GeckoSession.ProgressDelegate.SecurityInformation
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
+import org.mozilla.geckoview.TranslationsController.SessionTranslation
 import org.yine.browser.data.Address
 import org.yine.browser.data.Link
 
 internal class PageDelegate(private val browser: Browser, private val tab: Tab) :
     GeckoSession.NavigationDelegate, GeckoSession.ContentDelegate, GeckoSession.ProgressDelegate,
-    ContentBlocking.Delegate {
+    ContentBlocking.Delegate, GeckoSession.HistoryDelegate, SessionTranslation.Delegate {
 
     private val selected get() = browser.pageCanPrompt(tab)
 
+    override fun onTranslationStateChange(session: GeckoSession, translationState: SessionTranslation.TranslationState?) {
+        if (session !== tab.session || translationState == null) return
+        translationState.detectedLanguages?.docLangTag?.let { tab.detectedLanguage = it }
+        if (translationState.hasVisibleChange && translationState.requestedTranslationPair != null) {
+            tab.translating=false
+            tab.translated=true
+        } else if (translationState.error != null && tab.translating) {
+            tab.translating=false
+            if (selected) browser.notifyUser("此网页无法完成翻译")
+        }
+    }
+
     override fun onLoadRequest(session: GeckoSession, request: LoadRequest): GeckoResult<AllowOrDeny>? {
-        if (!tab.allowsNavigation(request.uri)) return GeckoResult.deny()
+        if (tab.session !== session || !tab.allowsNavigation(request.uri)) return GeckoResult.deny()
         if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW &&
-            (!request.hasUserGesture || !selected || session !== tab.session)) return GeckoResult.deny()
+            (browser.library.blockPopups || !request.hasUserGesture || !selected || session !== tab.session)) return GeckoResult.deny()
+        if (browser.library.httpsOnly && Address.requiresUpgrade(request.uri)) {
+            if (selected) browser.notifyUser("仅 HTTPS 模式已阻止未加密跳转")
+            return GeckoResult.deny()
+        }
         if (request.uri.startsWith("https://", true) || request.uri.startsWith("http://", true)) return null
-        if (selected && request.hasUserGesture) browser.notifyUser("已阻止跳转到其他应用或非网页地址")
+        if (selected && request.hasUserGesture && session === tab.session) browser.externalLink(tab,request.uri)
         return GeckoResult.deny()
     }
 
@@ -44,8 +61,26 @@ internal class PageDelegate(private val browser: Browser, private val tab: Tab) 
         }
     }
 
-    override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { tab.back = canGoBack }
-    override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) { tab.forward = canGoForward }
+    override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) { if (tab.session === session) tab.back = canGoBack }
+    override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) { if (tab.session === session) tab.forward = canGoForward }
+
+    override fun onHistoryStateChange(session: GeckoSession, historyList: GeckoSession.HistoryDelegate.HistoryList) {
+        if (tab.session !== session || tab.supplemental || historyList.isEmpty()) return
+        tab.journeyIndex = historyList.currentIndex
+        val start = (historyList.currentIndex - 50).coerceAtLeast(0)
+        tab.journey = (start until minOf(start + 101, historyList.size)).mapNotNull { i ->
+            val entry = historyList[i]
+            val url = Address.external(entry.uri) ?: return@mapNotNull null
+            i to Link(Address.safeTitle(entry.title.orEmpty(),url),url)
+        }
+    }
+
+    override fun onSessionStateChange(session: GeckoSession, sessionState: GeckoSession.SessionState) {
+        if (sessionState.isEmpty() || tab.supplemental || tab.session !== session) return
+        if (tab.journey.size != sessionState.size || tab.journeyIndex != sessionState.currentIndex ||
+            tab.journey.firstOrNull { it.first == tab.journeyIndex }?.second?.url != tab.url)
+            onHistoryStateChange(session,sessionState)
+    }
 
     override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
         if (session !== tab.session || uri == null || Address.external(uri) == null) return null
@@ -76,24 +111,26 @@ internal class PageDelegate(private val browser: Browser, private val tab: Tab) 
         if (tab.session !== session) return
         tab.loading = false
         tab.progress = 100
+        if (success && !tab.supplemental && session.isOpen) session.flushSessionState()
         if (success && tab.error == null && !tab.privateMode && !tab.supplemental) {
             browser.library.visit(tab.page)
             browser.persist()
         }
     }
 
-    override fun onProgressChange(session: GeckoSession, progress: Int) { tab.progress = progress.coerceIn(0, 100) }
+    override fun onProgressChange(session: GeckoSession, progress: Int) { if (tab.session === session) tab.progress = progress.coerceIn(0, 100) }
     override fun onSecurityChange(session: GeckoSession, securityInfo: SecurityInformation) {
-        tab.secure = securityInfo.isSecure && !securityInfo.isException
+        if (tab.session === session) tab.secure = securityInfo.isSecure && !securityInfo.isException
     }
-    override fun onContentBlocked(session: GeckoSession, event: ContentBlocking.BlockEvent) { tab.blocked++ }
-    override fun onTitleChange(session: GeckoSession, title: String?) { tab.title = title.orEmpty().take(180) }
+    override fun onContentBlocked(session: GeckoSession, event: ContentBlocking.BlockEvent) { if (tab.session === session) tab.blocked++ }
+    override fun onTitleChange(session: GeckoSession, title: String?) { if (tab.session === session) tab.title = title.orEmpty().take(180) }
 
     override fun onCloseRequest(session: GeckoSession) {
         if (session === tab.session && selected && browser.tabs.size > 1) browser.close(tab)
     }
 
     override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+        if (tab.session !== session) return
         tab.fullScreen = fullScreen && selected
         if (fullScreen && !selected) session.exitFullScreen()
     }

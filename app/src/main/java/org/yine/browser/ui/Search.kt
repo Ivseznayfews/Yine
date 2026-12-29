@@ -38,8 +38,8 @@ fun SearchScreen(browser: Browser, actions: Actions) {
     val text = field.text
     val privateMode = browser.tab.privateMode
     LaunchedEffect(Unit) { focus.requestFocus() }
-    val matches = remember(text, library.history, library.bookmarks, privateMode) {
-        if (privateMode) emptyList() else (library.bookmarks + library.history).asSequence()
+    val matches = remember(text, library.history, library.bookmarks, privateMode,library.localSuggestions) {
+        if (privateMode || !library.localSuggestions) emptyList() else (library.bookmarks + library.history).asSequence()
             .distinctBy { it.url }
             .filter { it.title.contains(text.trim(), true) || it.url.contains(text.trim(), true) }.take(6).toList()
     }
@@ -68,6 +68,18 @@ fun SearchScreen(browser: Browser, actions: Actions) {
                         }
                     }
                 }
+                val tabs = if (text.isBlank() || !library.localSuggestions) emptyList() else browser.tabs.filter {
+                    it !== browser.tab && !it.home && it.privateMode == privateMode &&
+                        (it.url.contains(text.trim(),true) || it.title.contains(text.trim(),true))
+                }.take(3)
+                if (tabs.isNotEmpty()) {
+                    SectionTitle("已打开的标签")
+                    Group { tabs.forEach { item ->
+                        Setting(R.drawable.ic_square_stack,item.page.title,"切换到 " + Address.originLabel(item.url)) {
+                            browser.select(item)
+                        }
+                    } }
+                }
                 if (matches.isNotEmpty()) {
                     SectionTitle(if (text.isBlank()) "书签与最近访问" else "本地匹配")
                     Group {
@@ -94,7 +106,7 @@ fun SearchScreen(browser: Browser, actions: Actions) {
                     val selected = engine == browser.draftEngine
                     Text(engine.label, modifier = Modifier.clip(CircleShape)
                         .background(if (selected) colors.primaryContainer else colors.surface)
-                        .clickable { browser.draftEngine = engine; library.choose(engine) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                        .clickable { browser.draftEngine = engine; if (!privateMode) library.choose(engine) }.padding(horizontal = 14.dp, vertical = 10.dp),
                         fontWeight = FontWeight.Medium, fontSize = 13.sp,
                         color = if (selected) colors.primary else colors.onSurfaceVariant)
                 }

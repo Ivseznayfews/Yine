@@ -3,7 +3,7 @@
 const domains = new Set(YINE_RULES.domains);
 const thirdParty = new Set(YINE_RULES.third);
 const allow = new Set(YINE_RULES.allow);
-const local = { enabled: true, exceptions: new Set() };
+const local = { enabled: true, exceptions: new Set(), custom: new Set(), noImages:false };
 let native = null;
 let blocked = 0;
 let reportTimer = null;
@@ -14,6 +14,8 @@ function connect() {
   port.onMessage.addListener(settings => {
     local.enabled = settings.enabled === true;
     local.exceptions = new Set(settings.exceptions || []);
+    local.custom = new Set(settings.custom || []);
+    local.noImages = settings.noImages === true;
     port.postMessage({ ready: true, count: YINE_RULES.count });
   });
   port.onDisconnect.addListener(() => {
@@ -42,6 +44,7 @@ function matches(resource, top) {
   const host = resource.hostname;
   if (!host || !local.enabled || local.exceptions.has(top)) return false;
   const names = suffixes(host);
+  if (names.some(name => local.custom.has(name))) return true;
   if (names.some(name => allow.has(name))) return false;
   const third = !!top && top !== host && !top.endsWith("." + host) && !host.endsWith("." + top);
   const path = (resource.pathname + resource.search).toLowerCase();
@@ -54,6 +57,7 @@ function matches(resource, top) {
 }
 browser.webRequest.onBeforeRequest.addListener(details => {
   if (details.type === "main_frame" || details.tabId < 0) return {};
+  if (details.type === "image" && local.noImages) return { cancel:true };
   const hierarchy = details.frameAncestors || [];
   const top = hostOf(hierarchy.length ? hierarchy[hierarchy.length - 1].url : details.documentUrl || details.originUrl);
   let resource;

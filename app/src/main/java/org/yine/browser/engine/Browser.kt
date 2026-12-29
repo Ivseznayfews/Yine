@@ -39,8 +39,13 @@ import org.yine.browser.data.Link
 import org.yine.browser.data.Scheme
 import org.yine.browser.data.SearchPage
 import org.yine.browser.data.SearchEngine
+import org.yine.browser.data.TabOptions
+import org.yine.browser.data.BookmarkFiles
 
 enum class Panel {
+    NOVEL, NOVELS,
+    EDIT_BOOKMARK, IMPORT_BOOKMARKS, TAB_ACTIONS, RECENT, JOURNEY, READER, SAVED, PRIVACY,
+    TRANSLATE, CUSTOM_FILTERS, EXTERNAL, PAGE_TOOLS, SHORTCUT, PREFERENCES,
     TOOLS, TABS, HISTORY, BOOKMARKS, SETTINGS, DOWNLOADS, EDIT_PIN, SITE, SEARCH,
     FIND, LINK, IMAGE, QR, SCAN, ABOUT, CLEAR_DATA, CLEAR_HISTORY, CLOSE_ALL, CLEAN_LINK, QR_READ, APPEARANCE, VAULT, SHIELD, ENGINE, WEB_DOWNLOAD
 }
@@ -48,9 +53,27 @@ enum class Panel {
 data class WebDownload(val url: String, val name: String, val agent: String)
 
 class Tab(val privateMode: Boolean = false, initial: Link = Link("", ""), val supplemental: Boolean = false) {
+    var group by mutableStateOf("")
+    var pinned by mutableStateOf(false)
+    var journey by mutableStateOf<List<Pair<Int,Link>>>(emptyList())
+    var journeyIndex by mutableIntStateOf(-1)
+    fun options() = TabOptions(system, desktop, pinned, group)
+    fun restore(opts: TabOptions) {
+        system = opts.system && !privateMode
+        desktop = opts.desktop
+        pinned = opts.pinned
+        group = BookmarkFiles.folder(opts.group)
+    }
     val search = SearchState()
+    val connection = PageConnection()
+    var deviceAccess by mutableStateOf(false)
+    var detectedLanguage by mutableStateOf("")
+    var translating by mutableStateOf(false)
+    var translated by mutableStateOf(false)
+    internal var chapterOrigin: String? = null
     internal fun allowsNavigation(url: String): Boolean =
-        !supplemental || search.page?.let { SearchPage.parse(url) == it } == true
+        chapterOrigin?.let { Address.sameOrigin(it,url) } != false &&
+            (!supplemental || search.page?.let { SearchPage.parse(url) == it } == true)
     internal var refreshSearchOnSelect = false
     var url by mutableStateOf(initial.url)
     var title by mutableStateOf(initial.title)
@@ -66,6 +89,9 @@ class Tab(val privateMode: Boolean = false, initial: Link = Link("", ""), val su
     var secure by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var fullScreen by mutableStateOf(false)
+    var immersive by mutableStateOf(false)
+    internal var display: java.lang.ref.WeakReference<org.mozilla.geckoview.GeckoView>? = null
+    internal var pageBounds: android.graphics.Rect? = null
     var desktop by mutableStateOf(false)
     var scripts by mutableStateOf(true)
     var blocked by mutableIntStateOf(0)
@@ -96,17 +122,36 @@ private object Engine {
 
 class Browser(app: Application) : AndroidViewModel(app) {
     val library = Library(app)
+    val reader = ArticleReader(this, viewModelScope, app)
+    val novel = NovelReader(this, viewModelScope, app)
+    val uploads = Uploads(this)
+    val webPermissions = WebPermissions(this)
+    var externalAction by mutableStateOf<ExternalAction?>(null)
+        private set
     val shield = Shield.get(app)
     var download by mutableStateOf<WebDownload?>(null)
     private val rules = viewModelScope.async(Dispatchers.Default, start = CoroutineStart.LAZY) { LocalRules.read(app) }
     val tabs = mutableStateListOf<Tab>()
+    data class Closed(val link: Link, val options: TabOptions)
+    val recent = mutableStateListOf<Closed>()
+    var tabTarget by mutableStateOf<Tab?>(null)
+    var bookmarkTarget by mutableStateOf<Link?>(null)
+    var bookmarkDraft by mutableStateOf(Link("",""))
+    var pendingBookmarks by mutableStateOf(emptyList<Link>())
     var tab by mutableStateOf(Tab())
         private set
     private var currentPanel by mutableStateOf<Panel?>(null)
     var panel: Panel?
         get() = currentPanel
         set(value) {
+            if (value != null) webPermissions.cancel()
+            if (value != null && value != currentPanel) uploads.dismiss()
+            if (value != Panel.EXTERNAL) externalAction = null
+            if (currentPanel == Panel.READER && value != Panel.READER) reader.close()
+            if (currentPanel == Panel.NOVEL && value != Panel.NOVEL) novel.close()
             if (value != Panel.IMAGE) image = null
+            if (value != Panel.IMPORT_BOOKMARKS) pendingBookmarks = emptyList()
+            if (value != Panel.TAB_ACTIONS) tabTarget = null
             if (currentPanel == Panel.QR_READ && value != Panel.QR_READ) qrResult = ""
             currentPanel = value
         }
@@ -130,14 +175,26 @@ class Browser(app: Application) : AndroidViewModel(app) {
     val transfers = Transfers(app, viewModelScope, ::notifyUser)
     val prompts = Prompts { it === tab.session && pageCanPrompt(tab) }
 
-    internal fun pageCanPrompt(owner: Tab) =
-        owner === tab && owner.hasPage && !owner.search.showing && foreground && panel == null && transfers.pending == null
+    internal fun pageCanExport(owner: Tab): Boolean =
+        owner === tab && owner.hasPage && foreground && panel == null && transfers.pending == null &&
+            prompts.current == null && uploads.pending == null && webPermissions.request == null
+    internal fun pageCanPrompt(owner: Tab): Boolean = pageCanExport(owner) && !owner.search.showing
+
+    internal fun externalLink(owner: Tab, url: String) {
+        if (!pageCanPrompt(owner)) return
+        val action = if (library.externalLinks) ExternalAction.from(url) else null
+        if (action == null) return notifyUser("已阻止外部跳转")
+        externalAction = action
+        panel = Panel.EXTERNAL
+    }
 
     init {
         viewModelScope.launch(Dispatchers.IO) { runCatching { Images.purge(app) } }
         val workspace = library.workspace()
-        tabs.addAll(workspace.pages.map { Tab(initial = it) })
-        if (tabs.isEmpty()) tabs.add(tab)
+        tabs.addAll(workspace.pages.mapIndexed { i, link ->
+            Tab(initial = link).apply { restore(workspace.options.getOrNull(i) ?: TabOptions(library.defaultBlink)) }
+        })
+        if (tabs.isEmpty()) tabs.add(tab.apply { system = library.defaultBlink })
         tab = tabs[workspace.selected]
     }
 
@@ -156,6 +213,11 @@ class Browser(app: Application) : AndroidViewModel(app) {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.take(8192) ?: return
                 search(text)
             }
+            Intent.ACTION_PROCESS_TEXT -> {
+                val value = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.take(2048) ?: return
+                if (value.isNotBlank()) search(value)
+            }
+            Intent.ACTION_WEB_SEARCH -> intent.getStringExtra(android.app.SearchManager.QUERY)?.take(2048)?.let { search(it) }
         }
     }
 
@@ -169,14 +231,19 @@ class Browser(app: Application) : AndroidViewModel(app) {
         if (!library.remember) return
         library.saveWorkspace(LibraryFormat.restore(tabs.map {
             (if (it.home || Address.external(it.url) == null) Link("", "") else it.page) to it.privateMode
-        }, tabs.indexOf(tab)))
+        }, tabs.indexOf(tab)).copy(options = tabs.filterNot { it.privateMode }.map(Tab::options)))
     }
 
     fun updateForeground(visible: Boolean) {
         foreground = visible
+        if (!visible && tab.deviceAccess) releaseDevices(tab)
+        if (visible && !tab.home && !tab.hasEngine) restoreSelected()
         tab.session?.takeIf { it.isOpen }?.setActive(visible && !tab.home)
         tab.blink?.view?.let { if (visible && !tab.home) it.onResume() else it.onPause() }
-        if (!visible) persist()
+        if (!visible) {
+            if (library.closePrivate) closePrivateTabs()
+            persist()
+        }
     }
 
     fun applySettings() {
@@ -232,6 +299,14 @@ class Browser(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun pageStarting(t: Tab, url: String) {
+        if (t.session != null && prompts.current?.owner === t.session) prompts.dismiss()
+        t.immersive = false
+        t.detectedLanguage=""
+        t.translated=false
+        t.translating=false
+        webPermissions.cancel(t)
+        uploads.dismiss(t)
+        if (t === tab && panel == Panel.EXTERNAL) panel = null
         // Cover a new search before the first frame. Only a committed location
         // can uncover it; Gecko may first report about:blank on a cold start.
         if (SearchPage.parse(url) != null) t.search.begin(url, library.nativeSearch)
@@ -244,10 +319,21 @@ class Browser(app: Application) : AndroidViewModel(app) {
     }
 
     fun navigate(url: String) {
-        val target = Address.external(url) ?: return notifyUser("不支持这个网址")
+        val safe = Address.external(url) ?: return notifyUser("不支持这个网址")
+        val target = if (library.httpsOnly && Address.requiresUpgrade(safe)) "https:" + safe.substringAfter(':') else safe
         panel = null
+        webPermissions.cancel()
+        uploads.dismiss()
         prompts.dismiss()
         load(tab,target)
+    }
+
+    internal fun loadChapter(owner: Tab, source: String, target: String): Boolean {
+        if (owner !== tab || panel != Panel.NOVEL || !Address.sameOrigin(source,target) ||
+            (library.httpsOnly && Address.requiresUpgrade(target)) || SearchPage.parse(target) != null) return false
+        owner.chapterOrigin = source
+        load(owner,target)
+        return true
     }
 
     private fun load(t: Tab, target: String) {
@@ -343,9 +429,12 @@ class Browser(app: Application) : AndroidViewModel(app) {
         t.secure = false
         t.blocked = 0
         t.system = system
+        t.journey = emptyList()
+        t.journeyIndex = -1
         t.error = null
         if (target != null) navigate(target)
         else { t.url = ""; t.title = "" }
+        persist()
     }
 
     fun stopLoading() {
@@ -363,20 +452,24 @@ class Browser(app: Application) : AndroidViewModel(app) {
             .suspendMediaWhenInactive(true)
             .build())
         t.session = session
-        shield.attachSearch(session, t.search, library, t.supplemental)
+        shield.attachSearch(session,t,library)
         desktopMode(t)
         val delegate = PageDelegate(this, t)
         session.navigationDelegate = delegate
         session.progressDelegate = delegate
         session.contentDelegate = delegate
         session.contentBlockingDelegate = delegate
+        session.historyDelegate = delegate
+        if (!t.supplemental) session.translationsSessionDelegate = delegate
+        session.permissionDelegate = webPermissions.gecko(t)
         session.promptDelegate = prompts
         return session
     }
 
     fun newWindow(opener: Tab, url: String): GeckoResult<GeckoSession>? {
-        if (!pageCanPrompt(opener) || Address.external(url) == null) return null
+        if (!pageCanPrompt(opener) || library.blockPopups || Address.external(url) == null) return null
         val target = newTab(opener.privateMode) ?: return null
+        target.system = false
         target.home = false
         target.url = url
         target.loading = true
@@ -389,7 +482,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
             notifyUser("最多可打开 ${LibraryFormat.MAX_TABS} 个标签，请先关闭一些")
             return null
         }
-        val next = Tab(privateMode)
+        val next = Tab(privateMode).apply { system = library.defaultBlink && !privateMode }
         tabs.add(next)
         select(next)
         return next
@@ -399,6 +492,10 @@ class Browser(app: Application) : AndroidViewModel(app) {
         if (next !in tabs) return
         panel = null
         if (tab === next) return
+        uploads.dismiss()
+        webPermissions.cancel()
+        releaseDevices(tab)
+        tab.blink?.exitFullScreen()
         prompts.dismiss()
         tab.session?.takeIf { it.isOpen }?.let {
             if (tab.fullScreen) it.exitFullScreen()
@@ -416,7 +513,134 @@ class Browser(app: Application) : AndroidViewModel(app) {
         if (tabs.size > 1) select(tabs[(tabs.indexOf(tab) + delta + tabs.size) % tabs.size])
     }
 
+    /** Defer background navigation until selection. Closed or private tabs cannot initiate hidden requests. */
+    fun openLater(link: Link, source: Tab = tab, selectNow: Boolean = false): Boolean {
+        if (tabs.size >= LibraryFormat.MAX_TABS) {
+            notifyUser("标签已满，请先关闭一些")
+            return false
+        }
+        val url = Address.external(link.url) ?: return false
+        val next = Tab(source.privateMode, link.copy(url=url)).apply {
+            restore(source.options().copy(pinned = false))
+            scripts = source.scripts
+        }
+        val at = maxOf(tabs.indexOf(source) + 1, tabs.count { it.pinned })
+        tabs.add(at,next)
+        if (selectNow) select(next) else {
+            panel = null
+            notifyUser("已加入后台标签，切换后加载")
+        }
+        persist()
+        return true
+    }
+
+    fun organize(target: Tab, group: String, pinned: Boolean) {
+        if (target !in tabs) return
+        target.group = BookmarkFiles.folder(group)
+        if (target.pinned != pinned) {
+            tabs.remove(target)
+            target.pinned = pinned
+            tabs.add(tabs.count { it.pinned },target)
+        }
+        panel = Panel.TABS
+        persist()
+    }
+
+    fun moveTab(target: Tab, delta: Int) {
+        val index = tabs.indexOf(target)
+        if (index < 0 || tabs.getOrNull(index+delta)?.pinned != target.pinned) return
+        tabs.add(index+delta,tabs.removeAt(index))
+        persist()
+    }
+
+    fun reopen(item: Closed) {
+        if (item !in recent) return
+        val next = newTab(false) ?: return
+        recent.remove(item)
+        next.restore(item.options.copy(pinned=false))
+        navigate(item.link.url)
+    }
+
+    private fun rememberClosed(t: Tab) {
+        if (!t.privateMode && library.saveHistory && Address.external(t.url) != null) {
+            recent.removeAll { it.link.url == t.url }
+            recent.add(0,Closed(t.page, t.options()))
+            if (recent.size > 12) recent.removeAt(recent.lastIndex)
+        }
+    }
+
+    fun closeOthers(keep: Tab, groupOnly: Boolean) {
+        if (keep !in tabs) return
+        val remove = tabs.filter { it !== keep && !it.pinned && it.privateMode == keep.privateMode &&
+            (!groupOnly || it.group == keep.group) }
+        remove.forEach { rememberClosed(it); dispose(it) }
+        tabs.removeAll(remove.toSet())
+        if (tab !in tabs) select(keep)
+        panel = Panel.TABS
+        persist()
+    }
+
+    fun closePrivateTabs() {
+        val privateTabs = tabs.filter { it.privateMode }
+        if (privateTabs.isEmpty()) return
+        if (tab.privateMode) {
+            panel = null
+            draft = ""
+            contextLink = Link("","")
+            qrText = ""
+            prompts.dismiss()
+        }
+        privateTabs.forEach(::dispose)
+        tabs.removeAll(privateTabs.toSet())
+        if (tabs.isEmpty()) tabs.add(Tab().apply { system = library.defaultBlink })
+        if (tab !in tabs) {
+            tab = tabs.last()
+            if (foreground) restoreSelected()
+        }
+        persist()
+    }
+
+    fun jumpTo(index: Int) {
+        val owner = tab
+        if (owner.journey.none { it.first == index }) return
+        panel = null
+        owner.blink?.view?.let { view ->
+            view.goBackOrForward(index - view.copyBackForwardList().currentIndex)
+        } ?: owner.session?.gotoHistoryIndex(index)
+    }
+
+    fun editBookmark(link: Link = tab.page, existing: Link? = null) {
+        bookmarkTarget = existing
+        bookmarkDraft = link
+        panel = Panel.EDIT_BOOKMARK
+    }
+
+    fun resetLocationPermission(perm: GeckoSession.PermissionDelegate.ContentPermission) {
+        if (!runtime.isInitialized()) return
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runtime.value.storageController.setPermission(perm,GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT)
+        }
+    }
+
+    fun releaseDevices(t: Tab) {
+        if (!t.deviceAccess) return
+        dispose(t)
+        t.back = false
+        t.forward = false
+        t.journey = emptyList()
+        t.secure = false
+        t.loading = false
+    }
+
     private fun dispose(t: Tab) {
+        webPermissions.cancel(t)
+        t.deviceAccess = false
+        t.immersive = false
+        t.display = null
+        uploads.dismiss(t)
+        t.blink?.exitFullScreen()
+        t.fullScreen = false
+        t.connection.clear()
         t.refreshSearchOnSelect = false
         shield.forget(t)
         t.blink?.close()
@@ -432,10 +656,11 @@ class Browser(app: Application) : AndroidViewModel(app) {
         val index = tabs.indexOf(t)
         if (index == -1) return
         val showList = panel == Panel.TABS
+        rememberClosed(t)
         dispose(t)
         tabs.removeAt(index)
         if (tabs.isEmpty()) {
-            tab = Tab()
+            tab = Tab().apply { system = library.defaultBlink }
             tabs.add(tab)
             panel = null
         } else if (t === tab) {
@@ -449,7 +674,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
         prompts.dismiss()
         tabs.forEach(::dispose)
         tabs.clear()
-        tab = Tab()
+        tab = Tab().apply { system = library.defaultBlink }
         tabs.add(tab)
         panel = null
         persist()
@@ -457,6 +682,11 @@ class Browser(app: Application) : AndroidViewModel(app) {
 
     fun home() {
         panel = null
+        tab.immersive=false
+        webPermissions.cancel()
+        releaseDevices(tab)
+        uploads.dismiss()
+        tab.blink?.exitFullScreen()
         if (tab.home) return
         tab.session?.let {
             if (tab.fullScreen) it.exitFullScreen()
@@ -469,8 +699,11 @@ class Browser(app: Application) : AndroidViewModel(app) {
 
     fun back() {
         when {
+            panel == Panel.NOVEL && novel.openFromShelf -> panel = Panel.NOVELS
+            panel == Panel.READER && reader.saved != null -> panel = Panel.SAVED
             panel != null -> panel = null
-            tab.fullScreen -> tab.session?.exitFullScreen()
+            tab.fullScreen -> tab.blink?.exitFullScreen() ?: tab.session?.exitFullScreen()
+            tab.immersive -> tab.immersive=false
             tab.home && (tabs.size > 1 || tab.privateMode) -> close(tab)
             tab.home -> Unit
             tab.error != null -> home()
@@ -502,6 +735,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
     fun toggleDesktop() {
         tab.desktop = !tab.desktop
         desktopMode(tab)
+        persist()
         reload()
     }
 
@@ -587,21 +821,45 @@ class Browser(app: Application) : AndroidViewModel(app) {
             .onFailure { notifyUser("系统下载不可用，请尝试 Gecko 内核") }
     }
 
-    fun clearData() {
+    fun clearWebsite(host: String) {
+        if (host.isBlank() || host != shield.host(tab.url) || tab.system) return
+        val owner = tab
+        panel = null
+        runtime.value.storageController.clearDataFromHost(host,StorageController.ClearFlags.ALL).accept({
+            notifyUser("已清除此网站的 Gecko 数据")
+            if (owner === tab && shield.host(tab.url)==host && tab.hasPage) reload()
+        },{ notifyUser("清除失败，请稍后重试") })
+    }
+
+    fun clearData(historyFrom: Long? = Long.MIN_VALUE, cookies: Boolean = true,
+                  cache: Boolean = true, downloadList: Boolean = false) {
+        if (historyFrom != null) {
+            library.forgetSince(historyFrom)
+            recent.clear()
+        }
+        if (downloadList) transfers.clearRecords()
+        panel = null
+        if (!cookies && !cache) { notifyUser("已清除所选记录"); return }
+        if (cookies) closeAll()
         runCatching {
             if (WebView.getCurrentWebViewPackage() != null) {
-                val cleaner = WebView(getApplication<Application>())
-                cleaner.clearCache(true)
-                cleaner.clearHistory()
-                cleaner.destroy()
-                CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
-                WebStorage.getInstance().deleteAllData()
+                if (cache) {
+                    val cleaner = WebView(getApplication<Application>())
+                    cleaner.clearCache(true)
+                    cleaner.destroy()
+                }
+                if (cookies) {
+                    CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush() }
+                    WebStorage.getInstance().deleteAllData()
+                    android.webkit.GeolocationPermissions.getInstance().clearAll()
+                }
             }
         }.onFailure { notifyUser("系统内核数据可能未完全清除") }
-        closeAll()
-        library.forget()
-        runtime.value.storageController.clearData(StorageController.ClearFlags.ALL).accept(
-            { notifyUser("已清除历史、缓存和网站数据") },
+        val flags = (if (cache) StorageController.ClearFlags.ALL_CACHES else 0L) or
+            (if (cookies) StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.AUTH_SESSIONS or StorageController.ClearFlags.DOM_STORAGES or
+                StorageController.ClearFlags.SITE_SETTINGS else 0L)
+        runtime.value.storageController.clearData(if (cookies && cache) StorageController.ClearFlags.ALL else flags).accept(
+            { notifyUser("已完成所选数据清理") },
             { notifyUser("网站数据清理失败，请稍后重试") }
         )
     }

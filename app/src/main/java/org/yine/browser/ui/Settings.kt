@@ -73,6 +73,7 @@ fun Settings(browser: Browser, actions: Actions) {
             }
         }) { library.scale(100); browser.applySettings() }
         Setting(R.drawable.ic_layout_grid, "首页快捷访问") { browser.panel = Panel.APPEARANCE }
+        Setting(R.drawable.ic_sliders_horizontal,"浏览偏好","地址栏位置、手势、无图模式和弹窗") { browser.panel=Panel.PREFERENCES }
         Setting(R.drawable.ic_layers_2, "当前标签内核", if (browser.tab.system) "系统 WebView · Blink" else "GeckoView · Gecko") { browser.panel = Panel.ENGINE }
         Setting(R.drawable.ic_compass, "设为默认浏览器") {
             val context = actions.context
@@ -87,19 +88,16 @@ fun Settings(browser: Browser, actions: Actions) {
         }
     }
     Group {
+        Setting(R.drawable.ic_lock_keyhole,"隐私与权限","HTTPS 导航、历史、无痕和网站设备访问") { browser.panel=Panel.PRIVACY }
         Setting(R.drawable.ic_shield_ban, "广告过滤", if (browser.shield.enabled) "已开启 · 本地规则" else "已关闭") { browser.panel = Panel.SHIELD }
         Setting(R.drawable.ic_key_round, "密码保管器", "本机加密 · 系统验证") { browser.panel = Panel.VAULT }
         Setting(R.drawable.ic_shield_check, "跟踪保护", "过滤 Gecko 标签中的已知跟踪请求", trailing = { Switch(library.tracking, null) }) {
             library.protect(!library.tracking)
             browser.applySettings()
         }
-        Setting(R.drawable.ic_square_stack, "启动时恢复标签", "只保存普通标签的网址和标题", trailing = { Switch(library.remember, null) }) {
-            library.resumeTabs(!library.remember)
-            browser.persist()
-        }
         Setting(R.drawable.ic_trash_2, "清除浏览数据", warning = true) { browser.panel = Panel.CLEAR_DATA }
     }
-    Group { Setting(R.drawable.ic_info, "关于伊涅", "0.3.0  ·  Gecko 和 Blink") { browser.panel = Panel.ABOUT } }
+    Group { Setting(R.drawable.ic_info, "关于伊涅", "0.4.0  ·  Gecko 和 Blink") { browser.panel = Panel.ABOUT } }
 }
 
 @Composable
@@ -110,7 +108,7 @@ fun About(actions: Actions) {
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Brand(62.dp)
             Text("伊涅", color = colors.onSurface, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-            Text("Yine  0.3.0  ·  GeckoView 162", color = colors.onSurfaceVariant, fontSize = 13.sp)
+            Text("Yine  0.4.0  ·  GeckoView 162", color = colors.onSurfaceVariant, fontSize = 13.sp)
         }
         Group {
             Setting(R.drawable.ic_file_text, "开源许可", "Apache License 2.0") { license = "apache" }
@@ -177,6 +175,7 @@ fun FilterSettings(browser: Browser) {
             }
         }
     }
+    Group { Setting(R.drawable.ic_code_xml,"自定义过滤","已设置 ${shield.custom.size} 个拦截域名") { browser.panel=Panel.CUSTOM_FILTERS } }
 }
 
 @Composable
@@ -184,14 +183,19 @@ fun EnginePicker(browser: Browser) {
     val t = browser.tab
     val version = runCatching { android.webkit.WebView.getCurrentWebViewPackage()?.versionName }.getOrNull()
     Group {
-        Setting(R.drawable.ic_shield_check, "GeckoView  ·  默认", "Gecko 162，支持无痕浏览和密码填入",
+        Setting(R.drawable.ic_shield_check, if (browser.library.defaultBlink) "GeckoView" else "GeckoView  ·  默认", "Gecko 162，支持无痕浏览和密码填入",
             trailing = { RadioButton(!t.system, null) }) { browser.switchEngine(false) }
-        if (!t.privateMode && version != null) Setting(R.drawable.ic_layers_2, "系统 WebView", "Blink · $version",
+        if (!t.privateMode && version != null) Setting(R.drawable.ic_layers_2, if (browser.library.defaultBlink) "系统 WebView  ·  默认" else "系统 WebView", "Blink · $version",
             trailing = { RadioButton(t.system, null) }) { browser.switchEngine(true) }
+    }
+    if (version != null && !t.privateMode) Group {
+        ToggleSetting(R.drawable.ic_layers_2,"新普通标签默认用 Blink","只影响新建的普通标签",browser.library.defaultBlink) {
+            browser.library.defaultBlink=it
+        }
     }
     Text(when {
         t.privateMode -> "无痕标签仅使用 Gecko，避免系统 WebView 的共享存储影响隔离。"
         version == null -> "当前没有可用的系统 WebView。"
-        else -> "只切换当前标签。切换会重新打开网址，清空本标签的前进后退记录，未提交的内容将丢失。两个内核不共享登录状态。新标签和重启时默认使用 Gecko。"
+        else -> "切换当前标签会重新打开网址，清空本标签的前进后退记录，未提交的内容将丢失。普通标签恢复时保留内核。两个内核不共享登录状态。"
     }, color = colors.onSurfaceVariant, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.padding(horizontal = 5.dp))
 }

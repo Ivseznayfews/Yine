@@ -19,6 +19,9 @@ import org.yine.browser.data.Address
 import org.yine.browser.data.Scheme
 import org.yine.browser.engine.Browser
 import org.yine.browser.engine.Panel
+import org.yine.browser.engine.PageOutput
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,6 +40,20 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
     ) {
         val header = when (panel) {
             Panel.TOOLS -> "工具箱"
+            Panel.TAB_ACTIONS -> "整理标签"
+            Panel.RECENT -> "最近关闭"
+            Panel.JOURNEY -> "当前标签的浏览记录"
+            Panel.SAVED -> "离线阅读"
+            Panel.NOVELS -> "小说书架"
+            Panel.PRIVACY -> "隐私与权限"
+            Panel.PREFERENCES -> "浏览偏好"
+            Panel.CUSTOM_FILTERS -> "自定义过滤"
+            Panel.EXTERNAL -> "外部应用"
+            Panel.SHORTCUT -> "添加到手机桌面"
+            Panel.TRANSLATE -> "网页翻译"
+            Panel.PAGE_TOOLS -> "网页工具"
+            Panel.EDIT_BOOKMARK -> if (browser.bookmarkTarget == null) "新建书签" else "编辑书签"
+            Panel.IMPORT_BOOKMARKS -> "导入书签"
             Panel.SHIELD -> "广告过滤"
             Panel.ENGINE -> "切换内核"
             Panel.WEB_DOWNLOAD -> "系统下载"
@@ -65,18 +82,33 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
                 if (panel == Panel.HISTORY && browser.library.history.isNotEmpty())
                     TextButton({ browser.panel = Panel.CLEAR_HISTORY }) { Text("清空", color = colors.error) }
                 if (panel == Panel.TABS) TextButton({ browser.panel = Panel.CLOSE_ALL }) { Text("关闭全部", color = colors.error) }
+                if (panel == Panel.RECENT) TextButton({ browser.recent.clear() }) { Text("清空",color=colors.error) }
                 Action(R.drawable.ic_x, "关闭面板", colors.onSurfaceVariant, size = 20.dp) { browser.panel = null }
             }
             Spacer(Modifier.height(10.dp))
             key(panel) {
                 when (panel) {
-                    Panel.HISTORY, Panel.BOOKMARKS -> LibraryList(browser, panel == Panel.BOOKMARKS)
+                    Panel.HISTORY, Panel.BOOKMARKS -> LibraryList(browser, panel == Panel.BOOKMARKS,actions)
+                    Panel.RECENT -> RecentList(browser)
+                    Panel.JOURNEY -> Journey(browser)
+                    Panel.SAVED -> SavedArticles(browser)
+                    Panel.NOVELS -> NovelLibrary(browser)
                     Panel.TABS -> TabList(browser)
                     Panel.DOWNLOADS -> Downloads(browser, actions)
                     else -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         when (panel) {
                             Panel.TOOLS -> Toolbox(browser, actions)
+                            Panel.PRIVACY -> Privacy(browser,actions)
+                            Panel.PREFERENCES -> Preferences(browser)
+                            Panel.CUSTOM_FILTERS -> CustomFilters(browser)
+                            Panel.EXTERNAL -> ExternalLink(browser,actions)
+                            Panel.SHORTCUT -> DesktopShortcut(browser,actions)
+                            Panel.TRANSLATE -> Translate(browser)
+                            Panel.PAGE_TOOLS -> PageTools(browser,actions)
+                            Panel.TAB_ACTIONS -> browser.tabTarget?.let { TabActions(browser,it) }
+                            Panel.EDIT_BOOKMARK -> BookmarkEditor(browser)
+                            Panel.IMPORT_BOOKMARKS -> ImportBookmarks(browser)
                             Panel.SHIELD -> FilterSettings(browser)
                             Panel.ENGINE -> EnginePicker(browser)
                             Panel.WEB_DOWNLOAD -> browser.download?.let {
@@ -95,11 +127,10 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
                             Panel.CLEAN_LINK -> CleanPanel(browser, actions)
                             Panel.ABOUT -> About(actions)
                             Panel.CLEAR_HISTORY -> Confirm("所有浏览历史将从本机移除，书签和已打开的标签会保留。", "清空历史",
-                                { browser.panel = Panel.HISTORY }) { browser.library.forget(); browser.panel = Panel.HISTORY }
+                                { browser.panel = Panel.HISTORY }) { browser.library.forget(); browser.recent.clear(); browser.panel = Panel.HISTORY }
                             Panel.CLOSE_ALL -> Confirm("普通和无痕标签都会关闭，尚未提交的内容将丢失。", "全部关闭",
                                 { browser.panel = Panel.TABS }, browser::closeAll)
-                            Panel.CLEAR_DATA -> Confirm("将关闭所有标签，移除历史记录、Cookie、缓存及网站数据，并退出网站登录。书签和已下载的文件会保留。",
-                                "确认清除", { browser.panel = Panel.SETTINGS }, browser::clearData)
+                            Panel.CLEAR_DATA -> ClearOptions(browser)
                             else -> Unit
                         }
                     }
@@ -168,14 +199,21 @@ private fun Toolbox(browser: Browser, actions: Actions) {
                 if (blink != null && !tab.search.showing) { browser.panel = null; blink.savePdf(actions.context) }
                 else browser.pdf()
             },
-            Tile(R.drawable.ic_copy, "复制链接") { actions.copy(tab.url); browser.panel = null },
+            Tile(R.drawable.ic_book,"阅读模式") { browser.reader.open() },
+            if (!tab.search.showing) Tile(R.drawable.ic_feather,"小说模式") { browser.novel.open() }
+            else if (!tab.privateMode) Tile(R.drawable.ic_feather,"小说书架") { browser.panel = Panel.NOVELS }
+            else Tile(R.drawable.ic_copy, "复制链接") { actions.copy(tab.url); browser.panel = null },
             Tile(R.drawable.ic_share_2, "分享网页") { actions.share(tab.url); browser.panel = null },
             Tile(R.drawable.ic_pin, "固定首页") {
                 val link = tab.page
                 browser.editing = browser.library.pins.firstOrNull { it.url == link.url } ?: link
                 browser.panel = Panel.EDIT_PIN
             },
-            Tile(R.drawable.ic_shield_check, "网站信息") { browser.panel = Panel.SITE }
+            Tile(R.drawable.ic_shield_check, "网站信息") { browser.panel = Panel.SITE },
+            if (!tab.search.showing) Tile(R.drawable.ic_translate,if (tab.translated) "还原原文" else "网页翻译",tab.translated) { browser.panel = Panel.TRANSLATE }
+            else Tile(R.drawable.ic_history,"跳转记录") { browser.panel = Panel.JOURNEY },
+            Tile(R.drawable.ic_shelf,"离线阅读") { browser.panel = Panel.SAVED },
+            Tile(R.drawable.ic_menu_dots,"更多工具") { browser.panel=Panel.PAGE_TOOLS }
         ))
     }
     TileGrid(listOf(
@@ -198,6 +236,10 @@ private fun Toolbox(browser: Browser, actions: Actions) {
         Tile(R.drawable.ic_sliders_horizontal, "快捷访问") { browser.panel = Panel.APPEARANCE },
         Tile(R.drawable.ic_layers_2, "切换内核", tab.system) { browser.panel = Panel.ENGINE }
     ))
+    if (!tab.hasPage) Group {
+        if (!tab.privateMode) Setting(R.drawable.ic_feather,"小说书架","本地 TXT 与网页小说  ·  ${browser.novel.shelf.books.size} 本") { browser.panel = Panel.NOVELS }
+        Setting(R.drawable.ic_shelf,"离线阅读","已保存 ${browser.reader.shelf.books.size} 篇") { browser.panel = Panel.SAVED }
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         FilledTonalButton({ browser.panel = Panel.SETTINGS }, Modifier.weight(1f).height(48.dp)) {
             Glyph(R.drawable.ic_settings, size = 18.dp, tint = colors.onPrimaryContainer)
@@ -213,8 +255,37 @@ private fun Toolbox(browser: Browser, actions: Actions) {
 }
 
 @Composable
+private fun PageTools(browser: Browser, actions: Actions) {
+    val owner=browser.tab
+    val activity=androidx.activity.compose.LocalActivity.current as? androidx.activity.ComponentActivity ?: return
+    Group {
+        Setting(R.drawable.ic_fullscreen,"沉浸浏览","隐藏工具栏，点右下角或返回即可退出") {
+            browser.panel=null
+            owner.immersive=true
+        }
+        if (!owner.privateMode) Setting(R.drawable.ic_camera,"网页截图","保存当前可见区域，不含浏览器工具栏") {
+            activity.lifecycleScope.launch { PageOutput.screenshot(browser,activity) }
+        }
+        Setting(R.drawable.ic_printer,"打印网页","打开系统打印预览") { PageOutput.print(browser,activity,activity.lifecycleScope) }
+        if (!owner.privateMode) Setting(R.drawable.ic_house,"添加到手机桌面") { browser.panel=Panel.SHORTCUT }
+    }
+    Group {
+        if (!owner.privateMode) Setting(R.drawable.ic_feather,"小说书架","导入 TXT 和继续阅读") { browser.panel=Panel.NOVELS }
+        Setting(R.drawable.ic_copy,"复制链接") { actions.copy(owner.url); browser.panel=null }
+        Setting(R.drawable.ic_history,"当前标签的浏览记录") { browser.panel=Panel.JOURNEY }
+        Setting(R.drawable.ic_copy,"复制标签页") { browser.openLater(owner.page,owner,true) }
+        Setting(R.drawable.ic_star,"编辑书签与文件夹") {
+            val existing=browser.library.bookmarks.firstOrNull { it.url == owner.url }
+            browser.editBookmark(existing ?: owner.page,existing)
+        }
+    }
+}
+
+@Composable
 private fun SiteInfo(browser: Browser) {
     val tab = browser.tab
+    var clear by remember { mutableStateOf(false) }
+    val site = browser.shield.host(tab.url)
     Group {
         Column(Modifier.padding(19.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -239,7 +310,17 @@ private fun SiteInfo(browser: Browser) {
         }
         Setting(R.drawable.ic_monitor, "电脑模式", "仅当前标签", trailing = { Switch(tab.desktop, null) }, action = browser::toggleDesktop)
         Setting(R.drawable.ic_code_xml, "JavaScript", "仅当前标签", trailing = { Switch(tab.scripts, null) }, action = browser::toggleScripts)
+        if (tab.deviceAccess) Setting(R.drawable.ic_camera,"结束网站设备访问","将重新加载此网页",warning=true) {
+            browser.releaseDevices(tab); browser.restoreSelected()
+        }
+        if (!tab.privateMode) Setting(R.drawable.ic_house,"添加到手机桌面") { browser.panel=Panel.SHORTCUT }
+        if (!tab.system && !tab.privateMode && site.isNotBlank())
+            Setting(R.drawable.ic_trash_2,"清除此站点数据","仅 Gecko · "+site,warning=true) { clear=true }
     }
+    if (clear) AlertDialog(onDismissRequest={clear=false},title={Text("清除站点数据？")},
+        text={Text("将清除 $site 的 Gecko 缓存、Cookie 和站点记录，可能需要重新登录。")},
+        confirmButton={TextButton({browser.clearWebsite(site)}){Text("确认清除",color=colors.error)}},
+        dismissButton={TextButton({clear=false}){Text("取消")}})
 }
 
 @Composable
@@ -251,10 +332,11 @@ private fun LinkActions(browser: Browser, actions: Actions) {
     }
     Group {
         Setting(R.drawable.ic_square_plus, "在新标签打开") { if (browser.newTab() != null) browser.navigate(link.url) }
+        Setting(R.drawable.ic_square_stack,"在后台标签打开") { browser.openLater(link) }
         Setting(R.drawable.ic_hat_glasses, "在无痕标签打开") { if (browser.newTab(true) != null) browser.navigate(link.url) }
-        Setting(R.drawable.ic_bookmark_plus, "添加到书签") {
-            browser.notifyUser(if (browser.library.bookmark(link)) "已添加书签" else "书签已满")
-            browser.panel = null
+        val existing = browser.library.bookmarks.firstOrNull { it.url == link.url }
+        Setting(R.drawable.ic_bookmark_plus, if (existing == null) "添加到书签" else "编辑书签") {
+            browser.editBookmark(existing ?: link,existing)
         }
         Setting(R.drawable.ic_copy, "复制链接") { actions.copy(link.url); browser.panel = null }
         Setting(R.drawable.ic_share_2, "分享链接") { actions.share(link.url); browser.panel = null }

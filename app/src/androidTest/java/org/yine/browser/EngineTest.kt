@@ -21,7 +21,7 @@ import org.yine.browser.security.Login
 import org.yine.browser.security.fillLogin
 
 /** A fresh loopback port and no third-party servers or credentials. Only in the test APK. */
-private class LocalPage : Closeable {
+internal class LocalPage : Closeable {
     private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
     private val workers = Executors.newFixedThreadPool(4)
     val base = "http://127.0.0.1:${server.localPort}"
@@ -44,6 +44,21 @@ private class LocalPage : Closeable {
             "/ads/promo.js" -> { ads.incrementAndGet(); "ok" }
             "/static/content.js" -> "ok"
             "/favicon.ico" -> ""
+            "/novel/1","/novel/2" -> """<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+                <meta property="og:novel:book_name" content="湖畔"><title>章节 $path</title><h1>第${path.last()}章</h1>
+                <div id="chaptercontent">傍晚的渡口。<br><br>一只白鸟停在树梢。<form>忽略字段</form></div>
+                <nav><a href="/novel/toc">目录</a><a href="/novel/1">上一章</a><a href="/novel/2">下一章</a></nav></html>"""
+            "/novel/toc" -> """<meta charset="utf-8"><h1>目录</h1><a href="/novel/1">第一章</a><a href="/novel/2">第二章</a>"""
+            "/article", "/second" -> """<!doctype html><html lang="zh-CN">
+              <meta charset="utf-8"><meta name="viewport" content="width=device-width">
+              <title>伊涅阅读测试 $path</title><nav>导航不进入正文</nav>
+              <article><h1>湖畔日记</h1>
+              <p>清晨的薄雾还没有散去。<span style="display:none">隐藏文字</span></p>
+              <p>山谷深处，一条小船划过湖面。</p>
+              <form><label>私密字段<input value="私密输入"></label></form>
+              <div contenteditable="true">编辑器内容</div><aside>侧栏消息</aside>
+              <a href="/second">下一篇</a></article></html>"""
+            "/upload" -> """<!doctype html><title>upload</title><input type=file multiple accept="image/*">"""
             else -> """<!doctype html>
                 <meta name="viewport" content="width=device-width">
                 <title>loading</title>
