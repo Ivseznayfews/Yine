@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "伊涅 · 本地过滤",
-  "version": "1.4.1",
+  "version": "1.5.4",
   "browser_specific_settings": {
     "gecko": {
       "id": "shield@yine.local"
@@ -18,6 +18,7 @@
   "background": {
     "scripts": [
       "rules.js",
+      "special.js",
       "background.js"
     ],
     "persistent": true
@@ -25,7 +26,7 @@
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
-      "js": ["article.js", "article-gecko.js"],
+      "js": ["article.js", "inspect.js", "article-gecko.js"],
       "all_frames": false,
       "run_at": "document_end"
     },
@@ -35,7 +36,7 @@
         "https://*/*"
       ],
       "js": [
-        "cosmetic.js"
+        "guard.js", "cosmetic.js"
       ],
       "all_frames": true,
       "run_at": "document_start"

@@ -11,7 +11,9 @@ EasyList China https://github.com/easylist/easylistchina/blob/master/easylistchi
 
 Modifications by Yine: selected domains, third-party hosts, URL paths and
 cosmetic rules, normalized syntax, removed duplicates, added local patterns.
-Generated blocker/rules.js data is distributed under the same CC BY-SA 3.0
+Scoped resource, popup, document and cosmetic exceptions were compiled into
+blocker/special.js from the same sources. Generated blocker/rules.js and
+blocker/special.js data are distributed under the same CC BY-SA 3.0
 licence. The compilation script is tools/compile_filters.py. No endorsement
 by the authors is implied. The browser does not fetch subscriptions at runtime.
 8db7d97d6652905f2499e1cf0bb751b6367c53ed874490ceebd844513656fde1  easylist.txt

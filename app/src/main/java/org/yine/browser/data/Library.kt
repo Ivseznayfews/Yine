@@ -78,6 +78,8 @@ class Library(context: Context) {
     var externalLinks by Flag("external_links", true)
     var fullUrl by Flag("full_url")
     var swipeTabs by Flag("swipe_tabs", true)
+    var tabGrid by Flag("tab_grid",true)
+    var tabPreviews by Flag("tab_previews",true)
     private fun read(key: String, limit: Int) = LibraryFormat.decode(prefs.getString(key, null), limit)
     private fun save(key: String, items: List<Link>) =
         prefs.edit { putString(key, LibraryFormat.encode(items)) }

@@ -8,13 +8,16 @@ import android.net.http.SslError
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.*
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.view.doOnLayout
 import kotlinx.coroutines.*
 import org.json.JSONObject
 import org.yine.browser.data.Address
+import org.yine.browser.data.AdFilters
 import org.yine.browser.data.Link
 import java.io.ByteArrayInputStream
 
@@ -45,13 +48,27 @@ class BlinkPage(
     private var styles: Job? = null
     private var closed = false
     @Volatile private var top = ""
+    private var pendingStart: Pair<String,Boolean>? = null
+    // A local page can issue all its resource requests before the UI thread receives
+    // onPageStarted. Count from the first main-frame event, even when callbacks reorder.
+    @Synchronized private fun startCounting(host: String, request: Boolean) {
+        top=host
+        if (pendingStart==(host to !request)) { pendingStart=null; return }
+        pendingStart=host to request
+        tab.blocks.reset()
+    }
     @Volatile private var filter: LocalRules? = null
     private val shield = browser.shield
+    private val guard = BlinkGuard(view,tab,shield)
+    private var popupFrom: Pair<Tab,String>? = null
     private val current get() = !closed && tab.blink === this
 
     init {
         check(!tab.privateMode)
         with(view) {
+            // Compose constrains the outer AndroidView, but WebView also reads its own
+            // layout params when resolving CSS vh units. WRAP_CONTENT can yield a zero viewport.
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             isSaveEnabled = false
             settings.apply {
@@ -128,7 +145,10 @@ class BlinkPage(
                 else mobileAgent
         }
     }
-    fun configureSearch() = search.configure()
+    fun configureSearch() {
+        search.configure()
+        guard.configure(tab.url)
+    }
 
     fun attach(context: Context): WebView {
         wrapper.baseContext = context
@@ -143,6 +163,7 @@ class BlinkPage(
 
     fun navigate(url: String) {
         configureSearch()
+        guard.configure(url)
         job?.cancel()
         job = scope.launch {
             val data = try { rules.await() } catch (e: CancellationException) { throw e }
@@ -150,6 +171,14 @@ class BlinkPage(
             if (!current) return@launch
             filter = data
             top = shield.host(url)
+            // A WebView may otherwise resolve CSS viewport units against its initial 0×0 size.
+            // Auxiliary search sessions have no view in the Compose hierarchy.
+            if (!tab.supplemental && (view.width==0 || view.height==0)) {
+                val layout=CompletableDeferred<Unit>()
+                view.doOnLayout { layout.complete(Unit) }
+                withTimeoutOrNull(850) { layout.await() }
+                if (!current) return@launch
+            }
             view.loadUrl(url)
         }
     }
@@ -167,6 +196,8 @@ class BlinkPage(
         browser.uploads.dismiss(tab)
         closed = true
         search.close()
+        guard.close()
+        popupFrom=null
         job?.cancel()
         styles?.cancel()
         view.stopLoading()
@@ -182,8 +213,30 @@ class BlinkPage(
     }
 
     private inner class Client : WebViewClient() {
+        private fun blockPopup(url: String): Boolean {
+            val (parent,source) = popupFrom ?: return false
+            if (Address.external(url) == null) return false
+            if (!shield.unwanted(source,url,true)) return false
+            popupFrom=null
+            parent.blocks.redirect()
+            view.stopLoading()
+            view.post {
+                if (!current) return@post
+                if (browser.tab===tab && parent in browser.tabs) browser.select(parent)
+                tab.home=true
+                browser.close(tab)
+            }
+            return true
+        }
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             if (request.isForMainFrame && !tab.allowsNavigation(request.url.toString())) return true
+            if (current && request.isForMainFrame && blockPopup(request.url.toString())) return true
+            if (current && request.isForMainFrame && !request.hasGesture() && !request.isRedirect &&
+                !tab.home && !tab.supplemental && shield.unwanted(tab.url,request.url.toString(),false)) {
+                tab.blocks.redirect()
+                return true
+            }
             val web = request.url.scheme in setOf("https", "http")
             if (request.isForMainFrame && browser.library.httpsOnly && Address.requiresUpgrade(request.url.toString())) {
                 if (current && browser.tab === tab) browser.notifyUser("仅 HTTPS 模式已阻止未加密跳转")
@@ -194,20 +247,33 @@ class BlinkPage(
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (request.isForMainFrame) {
+                startCounting(shield.host(request.url.toString()),true)
+                return null
+            }
             val host = top
-            if (request.isForMainFrame || !shield.activeFor(host)) return null
-            if (!shield.customMatch(request.url.host.orEmpty()) && filter?.blocks(request.url.toString(),host)!=true) return null
+            val epoch = tab.blocks.generation
+            if (!shield.activeFor(host)) return null
+            val uri = runCatching { java.net.URI(request.url.toString()) }.getOrNull() ?: return null
+            if (uri.scheme!="https" && uri.scheme!="http") return null
+            val domain = uri.host?.lowercase()?.trimEnd('.') ?: return null
+            val custom = shield.personal.decision(domain, SpecialRules.path(uri),host)
+            if (custom==AdFilters.Decision.ALLOW) return null
+            val personal = custom==AdFilters.Decision.DENY
+            if (!personal && filter?.blocks(uri,host,SpecialRules.resourceType(request.requestHeaders.orEmpty()),shield.special)!=true) return null
+            tab.blocks.blocked(domain,personal,epoch)
             view.post { if (current) shield.record() }
             return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                 mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(byteArrayOf()))
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-            if (!current) return
+            if (!current || blockPopup(url)) return
+            if (Address.external(url)!=null) popupFrom=null
             exitFullScreen()
             search.stop()
             browser.pageStarting(tab, url)
-            top = shield.host(url)
+            startCounting(shield.host(url),false)
             tab.loading = true
             tab.secure = false
             tab.error = null
@@ -227,11 +293,14 @@ class BlinkPage(
 
         override fun onPageCommitVisible(view: WebView, url: String) {
             if (!current) return
+            guard.committed(url)
             search.committed(url)
             if (!tab.scripts || !shield.activeFor(top)) return
             val host = top
             styles = scope.launch {
-                val css = withContext(Dispatchers.Default) { JSONObject.quote(filter?.style(host).orEmpty()) }
+                val css = withContext(Dispatchers.Default) {
+                    JSONObject.quote(filter?.style(host,shield.special.hideGeneric(host)).orEmpty())
+                }
                 if (current && view.url == url && shield.activeFor(host)) {
                     // General cosmetic rules are CSS-only. Search handling lives in BlinkSearch.
                     view.evaluateJavascript("""(() => {if (location.hostname!==${JSONObject.quote(host)})return;
@@ -243,6 +312,7 @@ class BlinkPage(
 
         override fun onPageFinished(view: WebView, url: String) {
             if (!current || view.url != url) return
+            guard.committed(url)
             tab.loading = false
             tab.back = view.canGoBack()
             tab.forward = view.canGoForward()
@@ -330,6 +400,7 @@ class BlinkPage(
             val next = runCatching { BlinkPage(browser,child,scope,rules) }.getOrNull()
             if (next == null) { browser.close(child); return false }
             next.filter = filter
+            next.popupFrom = tab to tab.url
             child.blink = next
             child.home = false
             child.loading = true

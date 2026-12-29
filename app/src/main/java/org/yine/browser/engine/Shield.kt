@@ -14,6 +14,7 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
+import org.yine.browser.data.AdFilters
 import org.yine.browser.data.Library
 import org.yine.browser.data.SearchPage
 import org.yine.browser.data.SearchBatch
@@ -33,28 +34,71 @@ class Shield private constructor(context: Context) : WebExtension.MessageDelegat
         private set
     var exceptions by mutableStateOf(prefs.getStringSet("exceptions", emptySet()).orEmpty().toSet())
         private set
-    var custom by mutableStateOf(prefs.getStringSet("custom",emptySet()).orEmpty().toSet())
+    var enhanced by mutableStateOf(prefs.getBoolean("enhanced",true))
         private set
+    var standardSites by mutableStateOf(prefs.getStringSet("standard",emptySet()).orEmpty().toSet())
+        private set
+    var strongSites by mutableStateOf(prefs.getStringSet("strong",emptySet()).orEmpty().toSet())
+        private set
+    var personal by mutableStateOf(loadRules())
+        private set
+    internal val special by lazy { SpecialRules.read(context) }
+    internal val guardSource by lazy { context.assets.open("blocker/guard.js").bufferedReader().use { it.readText() } }
+    internal val inspectSource by lazy { context.assets.open("blocker/inspect.js").bufferedReader().use { it.readText() } }
     private var noImages = context.getSharedPreferences("yine", Context.MODE_PRIVATE).getBoolean("block_images",false)
+    private fun loadRules(): AdFilters {
+        val text = prefs.getString("personal",null) ?: prefs.getStringSet("custom",emptySet()).orEmpty().joinToString("\n")
+        return runCatching { AdFilters.parse(text).filters }.getOrElse { AdFilters.parse("").filters }
+    }
     fun images(block: Boolean) { noImages=block; push() }
-    fun rules(input: String): Boolean {
-        val names = linkedSetOf<String>()
-        for (line in input.lines().map(String::trim).filter(String::isNotEmpty)) {
-            val domain = line.removePrefix("||").removeSuffix("^").removePrefix("*.").trimEnd('.')
-            val normalized = org.yine.browser.data.Address.web(domain)?.let(::host) ?: return false
-            if ('.' !in normalized || domain.any { it in "/?:#@%" }) return false
-            names.add(normalized)
-            if (names.size > 500) return false
-        }
-        custom = names
-        prefs.edit { putStringSet("custom",names) }
+    fun enhancedFor(site: String) = activeFor(site) && (site in strongSites || enhanced && site !in standardSites)
+    fun setDefaultEnhanced(value: Boolean) {
+        enhanced = value
+        prefs.edit { putBoolean("enhanced",value) }
         push()
+    }
+    fun mode(site: String): Boolean? = when (site) {
+        in strongSites -> true
+        in standardSites -> false
+        else -> null
+    }
+    fun setMode(site: String, value: Boolean?) {
+        if (site.isBlank()) return
+        standardSites = if (value==false) standardSites+site else standardSites-site
+        strongSites = if (value==true) strongSites+site else strongSites-site
+        prefs.edit { putStringSet("standard",standardSites); putStringSet("strong",strongSites) }
+        push()
+    }
+    fun replaceRules(value: AdFilters) {
+        personal = value
+        prefs.edit { putString("personal",value.text()); remove("custom") }
+        push()
+    }
+    fun adjustRule(line: String, add: Boolean): Boolean {
+        val next = if (add) personal.lines+line else personal.lines-line
+        val result = runCatching { AdFilters.parse(next.joinToString("\n")) }.getOrNull() ?: return false
+        if (result.skipped!=0) return false
+        replaceRules(result.filters)
         return true
     }
-    fun customMatch(host: String): Boolean {
-        val blocked = custom
-        if (blocked.isEmpty()) return false
-        return generateSequence(host.lowercase()) { it.substringAfter('.', "").ifEmpty { null } }.any { it in blocked }
+    fun pageConfig(site: String): JSONObject = JSONObject().put("host",site)
+        .put("enhanced",enhancedFor(site)).put("selectors",JSONArray(personal.elements[site].orEmpty()))
+
+    /** Only inspect site-created windows or unprompted cross-site loads. Never change a typed URL. */
+    internal fun unwanted(source: String, target: String, popup: Boolean): Boolean {
+        val top = host(source)
+        if (top.isBlank() || !enhancedFor(top)) return false
+        val uri = runCatching { URI(target) }.getOrNull() ?: return false
+        if (uri.scheme !in setOf("https","http")) return false
+        val domain = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        if (domain==top || domain.endsWith(".$top") || top.endsWith(".$domain")) return false
+        val path = SpecialRules.path(uri)
+        when (personal.decision(domain,path,top)) {
+            AdFilters.Decision.ALLOW -> return false
+            AdFilters.Decision.DENY -> return true
+            else -> Unit
+        }
+        return special.decision(domain,path,top,if (popup) "popup" else "document")==AdFilters.Decision.DENY
     }
     var hits by mutableIntStateOf(0)
         private set
@@ -69,8 +113,19 @@ class Shield private constructor(context: Context) : WebExtension.MessageDelegat
     private val handler = Handler(Looper.getMainLooper())
     private var started = false
     private var ready = false
+    private var revision = 0
+    private var acknowledged = 0
+    private var refresh: Runnable? = null
 
-    fun host(url: String) = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+    fun afterChange(action: () -> Unit) {
+        if (port==null || acknowledged==revision) return action()
+        refresh?.let(handler::removeCallbacks)
+        val pending=Runnable { refresh=null; action() }
+        refresh=pending
+        handler.postDelayed(pending,750)
+    }
+
+    fun host(url: String) = runCatching { URI(url).host?.lowercase()?.trimEnd('.').orEmpty() }.getOrDefault("")
     fun activeFor(host: String) = enabled && host !in exceptions
     fun setGlobal(value: Boolean) {
         enabled = value
@@ -198,6 +253,8 @@ class Shield private constructor(context: Context) : WebExtension.MessageDelegat
         if (this.port !== port || message !is JSONObject) return
         if (message.optBoolean("ready")) {
             ruleCount = message.optInt("count").coerceIn(0, 1_000_000)
+            acknowledged = message.optInt("revision")
+            if (acknowledged==revision) refresh?.let { handler.removeCallbacks(it); it.run() }
             state = "本地规则已加载"
             release()
         }
@@ -210,7 +267,11 @@ class Shield private constructor(context: Context) : WebExtension.MessageDelegat
         }
     }
     private fun push() {
+        revision++
         port?.postMessage(JSONObject().put("enabled", enabled).put("exceptions", JSONArray(exceptions.toList()))
-            .put("custom",JSONArray(custom.toList())).put("noImages",noImages))
+            .put("enhanced",enhanced).put("strong",JSONArray(strongSites.toList()))
+            .put("standard",JSONArray(standardSites.toList())).put("revision",revision)
+            // GeckoBundle arrays must be homogeneous. Keep the mixed rule tuples inside JSON.
+            .put("personal",personal.wire().toString()).put("noImages",noImages))
     }
 }

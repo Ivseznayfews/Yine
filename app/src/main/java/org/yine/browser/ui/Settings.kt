@@ -97,7 +97,7 @@ fun Settings(browser: Browser, actions: Actions) {
         }
         Setting(R.drawable.ic_trash_2, "清除浏览数据", warning = true) { browser.panel = Panel.CLEAR_DATA }
     }
-    Group { Setting(R.drawable.ic_info, "关于伊涅", "0.4.0  ·  Gecko 和 Blink") { browser.panel = Panel.ABOUT } }
+    Group { Setting(R.drawable.ic_info, "关于伊涅", "0.5.0  ·  Gecko 和 Blink") { browser.panel = Panel.ABOUT } }
 }
 
 @Composable
@@ -108,7 +108,7 @@ fun About(actions: Actions) {
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Brand(62.dp)
             Text("伊涅", color = colors.onSurface, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-            Text("Yine  0.4.0  ·  GeckoView 162", color = colors.onSurfaceVariant, fontSize = 13.sp)
+            Text("Yine  0.5.0  ·  GeckoView 162", color = colors.onSurfaceVariant, fontSize = 13.sp)
         }
         Group {
             Setting(R.drawable.ic_file_text, "开源许可", "Apache License 2.0") { license = "apache" }
@@ -117,6 +117,7 @@ fun About(actions: Actions) {
                 actions.browser.navigate("https://hg.mozilla.org/releases/mozilla-release/rev/b9752a64d66f3a56ba7c6ae2811da23650f41a50")
             }
             Setting(R.drawable.ic_shield_check, "过滤规则来源与许可") { license = "filters" }
+            Setting(R.drawable.ic_file_text, "jsoup 许可", "MIT") { license = "jsoup" }
             Setting(R.drawable.ic_feather, "Lucide 图标许可") { license = "lucide" }
         }
         Text("书签和浏览历史保存在本机。搜索时会连接所选引擎，切换搜索引擎会向新引擎提交当前搜索词。原生结果排版、本页筛选、二维码和链接净化都在本机完成。",
@@ -126,56 +127,6 @@ fun About(actions: Actions) {
         Text(remember(license) { actions.context.assets.open("licenses/$license.txt").bufferedReader().use { it.readText() } },
             color = colors.onSurface, fontSize = 13.sp, lineHeight = 19.sp)
     }
-}
-
-@Composable
-fun FilterSettings(browser: Browser) {
-    val shield = browser.shield
-    val tab = browser.tab
-    val host = if (tab.hasPage) shield.host(tab.url) else ""
-    fun update() {
-        if (tab.hasPage) browser.reload()
-    }
-    Group {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            RoundGlyph(R.drawable.ic_shield_check, colors.tertiary, colors.tertiaryContainer, 48.dp)
-            Text("已拦截 ${shield.hits} 个请求", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text("本次运行累计，仅统计网络规则命中。", color = colors.onSurfaceVariant, fontSize = 13.sp)
-            Text("Gecko  ·  ${shield.state}" + if (shield.ruleCount > 0) "  ·  ${shield.ruleCount} 条" else "",
-                color = colors.onSurfaceVariant, fontSize = 13.sp)
-        }
-    }
-    Group {
-        Setting(R.drawable.ic_shield_ban, "拦截广告", "阻止广告请求，隐藏常见广告位", trailing = { Switch(shield.enabled, null) }) {
-            shield.setGlobal(!shield.enabled)
-            update()
-        }
-        if (host.isNotBlank() && shield.enabled && !tab.privateMode) {
-            Setting(R.drawable.ic_globe, "当前网站启用", host, trailing = { Switch(shield.activeFor(host), null) }) {
-                shield.setSite(host, !shield.activeFor(host))
-                update()
-            }
-        }
-        Setting(R.drawable.ic_shield_check, "Gecko 严格跟踪保护", "与广告规则分别控制", trailing = { Switch(browser.library.tracking, null) }) {
-            browser.library.protect(!browser.library.tracking)
-            browser.applySettings()
-            update()
-        }
-    }
-    Text("内置 EasyList、EasyPrivacy 和中文补充规则的可用子集，随应用更新。另对必应、百度的底部推广条进行过滤。部分广告仍可能显示。网页异常时可单独为它关闭过滤。",
-        color = colors.onSurfaceVariant, fontSize = 13.sp, lineHeight = 20.sp)
-    if (shield.exceptions.isNotEmpty()) {
-        SectionTitle("例外网站")
-        Group {
-            shield.exceptions.sorted().forEach { name ->
-                Setting(R.drawable.ic_globe, name, trailing = { Glyph(R.drawable.ic_x, "移除例外") }) {
-                    shield.setSite(name, true)
-                    if (name == host) update()
-                }
-            }
-        }
-    }
-    Group { Setting(R.drawable.ic_code_xml,"自定义过滤","已设置 ${shield.custom.size} 个拦截域名") { browser.panel=Panel.CUSTOM_FILTERS } }
 }
 
 @Composable

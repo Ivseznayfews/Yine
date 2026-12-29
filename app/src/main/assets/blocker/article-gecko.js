@@ -7,11 +7,16 @@ if (top === window) {
       const active = browser.runtime.connectNative("yinePage");
       port = active;
       active.onDisconnect.addListener(() => { if (port === active) port = null; });
-      active.onMessage.addListener(request => {
-        if (request.action !== "read" || typeof request.id !== "string" || request.id.length > 60) return;
+      active.onMessage.addListener(async request => {
+        if (!["read","report","pick","apply","preview"].includes(request.action) ||
+            typeof request.id !== "string" || request.id.length > 60) return;
         let data = null;
-        try { data = yineArticle(request.novel === true); } catch (_) {}
-        active.postMessage({id:request.id, data:JSON.stringify(data)});
+        try {
+          data = request.action === "read" ? yineArticle(request.novel === true) : inspectYinePage(request);
+          if (data && request.action==="report")
+            data.network = await browser.runtime.sendMessage("guard-report");
+        } catch (_) {}
+        if (port===active) active.postMessage({id:request.id, data:JSON.stringify(data)});
       });
     } catch (_) {}
   }

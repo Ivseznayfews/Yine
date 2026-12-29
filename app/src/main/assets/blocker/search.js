@@ -42,9 +42,9 @@ function installYineSearch(options, publish) {
     ".box-navigator-new-root,.box-navigator-new-panel,.box-navigator-root,#search_bottomad,#wise-bottom-app,#bottom-app-banner,.wa-openapp-bottom,.open-app-banner,.se-bottom-promotion,.ec-wise-bottom,.app-invoke-bar,[class*='bottom-invoke' i],[class*='bottom-app-banner' i],[class*='app-download-banner' i]";
   const structural = google || duck ? paid : bing ? "#b_results > .b_ad,.b_adTop,.b_adBottom" :
     "#results > [class^='ec_r_'],#results > .ec_wise_ad,#content_left > .ec-container,#content_left > [data-tuiguang]";
-  const compact = s => (s || "").replace(/[\s\u200b-\u200f\ufeff]+/g,"");
+  const compact = s => (s || "").replace(/[\s\u200b-\u200f\u202a-\u202e\u2060\ufeff]+/g,"");
   const text = node => (node && node.textContent || "").replace(/\s+/g," ").trim();
-  const adLabel = /^(?:广告|廣告|广告推广|推广|推廣|商业推广|品牌推广|赞助|贊助|赞助商提供|sponsored|sponsoredresults?|ad|ads|promoted)$/i;
+  const adLabel = /^(?:广告|廣告|广告推广|推广|推廣|推广链接|商业推广|品牌推广|赞助|贊助|赞助内容|贊助內容|赞助商(?:提供|广告|链接)|sponsored(?:results?|links?|content)?|ads?|promoted)[·•]?$/i;
   const promo = bing ?
     /微软必应(?:APP)?|必应(?:搜索)?(?:APP|客户端)|智能精准匹配内容|无痕搜索|下载(?:微软)?必应|打开(?:微软)?必应|安装必应|(?:open|get|download|try)(?:the)?(?:microsoft)?bingapp/i :
     /测运势领红包|立即测运|每日测一测|红包领不停|领红包|领现金|领福利|百度(?:极速版|APP|客户端)|打开百度|下载百度|百度一下立享|去百度APP|百度畅享/i;
@@ -56,13 +56,18 @@ function installYineSearch(options, publish) {
 
   function sponsored(node) {
     if (node.closest(paid) || node.querySelector(paid)) return true;
+    const explicit = "[data-sponsored='true'],[data-promoted='true'],.b_adslug";
+    if (node.matches(explicit) || node.querySelector(explicit) || adLabel.test(compact(node.getAttribute("data-ad-label")))) return true;
     if (node.querySelector("a[href*='bing.com/aclick'],a[href^='/aclick?'],a[href*='baidu.com/baidu.php'],a[href*='click.baidu.com/']")) return true;
-    const labels = node.querySelectorAll("span,em,label,small,[aria-label],[data-tag]");
+    const labels = node.querySelectorAll("span,em,label,small,[aria-label],[data-tag],[data-ad-label]");
     for (let i=0;i<Math.min(labels.length,100);i++) {
       const s = labels[i];
       if (s.closest("h2,h3,.c-title,.b_algoheader")) continue;
+      if (adLabel.test(compact(s.getAttribute("data-ad-label")))) return true;
+      // Providers may split a short paid label over several inline elements. Ignore ordinary snippets.
+      if (s.closest("p,.c-abstract,.b_caption,.VwiC3b,[data-testid='result-snippet']")) continue;
       if (adLabel.test(compact(s.getAttribute("aria-label"))) || adLabel.test(compact(s.getAttribute("data-tag"))) ||
-          (!s.childElementCount && adLabel.test(compact(s.textContent)) && !s.closest("p, .c-abstract, .b_caption"))) return true;
+          (s.childElementCount<=24 && s.textContent.length<=80 && adLabel.test(compact(s.textContent)))) return true;
     }
     return false;
   }
@@ -72,6 +77,7 @@ function installYineSearch(options, publish) {
   function hide(node) {
     if (!node || node === document.body || node === document.documentElement || node.matches("#page,#page-bd,#b_content,#b_results,#content_left,#results,main,body,header,nav,form")) return;
     if (!hidden.has(node)) hidden.set(node, [node.style.getPropertyValue("display"),node.style.getPropertyPriority("display")]);
+    if (!node.hasAttribute("data-yine-search-hidden")) node.setAttribute("data-yine-search-hidden","");
     if (node.style.getPropertyValue("display") !== "none" || node.style.getPropertyPriority("display") !== "important") {
       node.style.setProperty("display","none","important");
     }
@@ -79,6 +85,7 @@ function installYineSearch(options, publish) {
   function restore() {
     if (style) { style.remove(); style = null; }
     for (const [node,old] of hidden) {
+      node.removeAttribute("data-yine-search-hidden");
       if (node.style.display === "none") node.style.setProperty("display",old[0],old[1]);
     }
     hidden.clear();

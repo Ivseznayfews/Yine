@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -41,12 +43,15 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoView
 import org.yine.browser.R
 import org.yine.browser.data.Address
 import org.yine.browser.engine.Browser
 import org.yine.browser.engine.Panel
+import org.yine.browser.engine.TabPreview
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -58,6 +63,17 @@ fun BrowserScreen(browser: Browser) {
     val systemPermissions = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) { permissions.systemResult() }
     val panel = browser.panel
+    val activity=LocalActivity.current
+    val keyboard=WindowInsets.isImeVisible
+    var lastTouch by remember(tab) { mutableIntStateOf(0) }
+    val canPreview=browser.library.tabPreviews && !tab.privateMode && tab.hasPage && !tab.loading &&
+        !tab.fullScreen && !tab.deviceAccess && panel==null && browser.foreground && !keyboard
+    LaunchedEffect(tab,tab.url,canPreview,lastTouch,tab.search.showing,tab.search.batch?.hasContent) {
+        if (activity==null || !canPreview) return@LaunchedEffect
+        delay(if (tab.preview==null) 330L else 850L)
+        TabPreview.update(browser,tab,activity)
+    }
+    LaunchedEffect(tab,keyboard,tab.deviceAccess) { if (keyboard || tab.deviceAccess) tab.preview=null }
     LaunchedEffect(browser) {
         browser.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     }
@@ -83,7 +99,12 @@ fun BrowserScreen(browser: Browser) {
                         AddressBar(browser)
                     }
                     val page = if (tab.fullScreen || tab.immersive || top) Modifier else Modifier.statusBarsPadding()
-                    Box(page.fillMaxWidth().weight(1f).onGloballyPositioned {
+                    Box(page.fillMaxWidth().weight(1f).pointerInput(tab) {
+                        awaitPointerEventScope {
+                            while (true) if (awaitPointerEvent(PointerEventPass.Final).type==PointerEventType.Release)
+                                lastTouch++
+                        }
+                    }.onGloballyPositioned {
                         val bounds=it.boundsInWindow()
                         tab.pageBounds=android.graphics.Rect(bounds.left.toInt(),bounds.top.toInt(),bounds.right.toInt(),bounds.bottom.toInt())
                     }) {
@@ -105,6 +126,8 @@ fun BrowserScreen(browser: Browser) {
                         if (tab.error == null && tab.search.showing) {
                             tab.search.page?.let { NativeResults(browser, it) }
                         }
+                        if (panel==Panel.PICK_ELEMENT) ElementPicker(browser)
+                        UndoElement(browser)
                     }
                 }
                 if (!tab.fullScreen && !tab.immersive) {
@@ -133,7 +156,7 @@ fun BrowserScreen(browser: Browser) {
                 Panel.NOVEL -> NovelScreen(browser)
                 Panel.VAULT -> VaultScreen(browser)
                 Panel.SEARCH -> SearchScreen(browser, actions)
-                null, Panel.FIND -> Unit
+                null, Panel.FIND, Panel.PICK_ELEMENT -> Unit
                 else -> Panels(browser, actions, panel)
             }
             browser.prompts.current?.let { request ->
@@ -253,6 +276,8 @@ private fun AddressBar(browser: Browser) {
 private fun Toolbar(browser: Browser) {
     val t = browser.tab
     val night = LocalNight.current
+    val activity=LocalActivity.current
+    val scope=rememberCoroutineScope()
     Column(Modifier.background(colors.surface).fillMaxWidth()) {
         if (!t.home && !browser.library.topAddress) AddressBar(browser)
         else HorizontalDivider(color = colors.outlineVariant.copy(alpha = .58f))
@@ -279,7 +304,15 @@ private fun Toolbar(browser: Browser) {
                     if (night) colors.primary else Color.White)
             }
             Box(Modifier.size(48.dp).clip(CircleShape).combinedClickable(
-                onClick = { browser.panel = Panel.TABS }, onLongClick = { browser.newTab() },
+                onClick = {
+                    scope.launch {
+                        val before=browser.panel
+                        if (before==null && activity!=null && browser.library.tabPreviews &&
+                            (t.preview==null || android.os.SystemClock.elapsedRealtime()-t.previewTime>900L))
+                            withTimeoutOrNull(155L) { TabPreview.update(browser,t,activity) }
+                        if (browser.tab===t && browser.panel==before && browser.foreground) browser.panel=Panel.TABS
+                    }
+                }, onLongClick = { browser.newTab() },
                 onLongClickLabel = "新建标签").semantics { contentDescription = "标签页" },
                 contentAlignment = Alignment.Center) {
                 Box(Modifier.size(21.dp).border(1.8.dp, colors.onSurface, RoundedCornerShape(6.dp)),

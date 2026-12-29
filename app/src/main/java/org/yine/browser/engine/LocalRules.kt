@@ -35,20 +35,31 @@ class LocalRules(raw: String) {
 
     fun blocks(url: String, topHost: String): Boolean {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
-        val host = uri.host?.lowercase() ?: return false
+        return blocks(uri,topHost)
+    }
+
+    fun blocks(uri: URI, topHost: String, type: String = "", special: SpecialRules? = null): Boolean {
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        val top = topHost.lowercase().trimEnd('.')
         val names = suffixes(host)
         if (names.any(allow::contains)) return false
-        val external = topHost.isNotBlank() && host != topHost &&
-            !host.endsWith(".$topHost") && !topHost.endsWith(".$host")
-        val path = (uri.rawPath.orEmpty() + (uri.rawQuery?.let { "?$it" } ?: "")).lowercase()
+        val external = top.isNotBlank() && host != top &&
+            !host.endsWith(".$top") && !top.endsWith(".$host")
+        val path = SpecialRules.path(uri)
+        when (special?.decision(host,path,top,type)) {
+            org.yine.browser.data.AdFilters.Decision.ALLOW -> return false
+            org.yine.browser.data.AdFilters.Decision.DENY -> return true
+            else -> Unit
+        }
+        val pathname = path.substringBefore('?')
         return names.any { domain ->
             domain in domains || (external && domain in third) ||
                 paths[domain]?.any { path.startsWith(it) } == true
-        } || parts.any { path.contains(it) }
+        } || parts.any { if ('?' in it) path.contains(it) else pathname.contains(it) }
     }
 
-    fun style(host: String): String {
-        val names = listOf("") + suffixes(host)
+    fun style(host: String, generic: Boolean=true): String {
+        val names = (if (generic) listOf("") else emptyList()) + suffixes(host)
         val ignore = names.flatMap { exceptions[it].orEmpty() }.toSet()
         return names.flatMap { hide[it].orEmpty() }.filterNot(ignore::contains).chunked(64)
             .joinToString("\n") { ":is(" + it.joinToString(",") + "){display:none!important}" }

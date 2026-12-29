@@ -44,6 +44,55 @@ internal class LocalPage : Closeable {
             "/ads/promo.js" -> { ads.incrementAndGet(); "ok" }
             "/static/content.js" -> "ok"
             "/favicon.ico" -> ""
+            "/blue","/gold","/login" -> """<html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+              <title>本地 $path</title><body style="background:${if (path=="/blue") "#2255dd" else "#ffaa22"};height:200vh">
+              <h1>演示 $path</h1>${if (path=="/login") "<input type=password>" else ""}</body></html>"""
+            "/overlay" -> """<!doctype html><html lang="zh"><meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <style>html,body{height:100%;overflow:hidden} article{min-height:230vh}
+                .promo-mask{position:fixed;inset:0;background:#0008}
+                .ad-overlay{position:fixed;inset:20% 10%;background:white}</style>
+                <article>应当恢复滚动</article><div class="promo-mask" id="veil"></div>
+                <div class="ad-overlay" id="popup"><span class="close">×</span>新人红包<button>立即领取</button></div>
+                <script>setInterval(()=>{
+                  const hidden=['veil','popup'].every(id=>getComputedStyle(document.getElementById(id)).display==='none');
+                  const scroll=[document.body,document.documentElement].every(n=>getComputedStyle(n).overflowY!=='hidden');
+                  document.title=(hidden?'dismissed':'shown')+'-'+(scroll?'scrollable':'locked');
+                },140)</script></html>"""
+            "/filtered" -> """<!doctype html><html lang="zh"><meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1">
+                <style>
+                    html,body{margin:0;min-height:180vh} #test-link{position:absolute;top:18vh;left:4%;width:92%;height:17vh;background:#edf}
+                    #card {position:fixed;bottom:3px;left:5px;width:96%;height:58px;background:#eda;z-index:6}
+                    #keep {position:fixed;left:5px;bottom:85px;z-index:9;background:#dde}
+                    #safe{position:fixed;left:1px;top:38vh;background:#eff;z-index:4}
+                    #wall{position:fixed;left:3px;top:51vh;z-index:7;background:white}
+                    #good{position:fixed;left:5px;top:63vh;background:#def}
+                </style>
+                <title>loading</title>
+                <a id="test-link" href="/unexpected">只有手动选择才应隐藏这个链接</a>
+                <div id="keep"><a rel="prev" href="/novel/1">上一章</a> 下载 APP <a rel="next" href="/novel/2">下一章</a></div>
+                <div id="safe">登录后继续阅读 <button>立即打开APP</button><input type="text"></div>
+                <div id="wall" role="dialog">请阅读隐私政策 <button>同意并继续</button><button>打开 APP</button></div>
+                <div id="good">下载中心 <a href="/file">立即下载</a></div>
+                <article><h1>广告的历史</h1><p>他说：立即下载 APP，然后再点开下一章。</p></article>
+                <script>
+                const get=p=>fetch(p).then(r=>r.text()).then(t=>t==="ok"?"ok":"blocked").catch(()=>"blocked");
+                function create() {
+                  const a=document.createElement('div'); a.id='card'; a.className='random392';
+                  a.innerHTML='<span class="close">×</span> 红包领不停 <button>立即领取</button>';
+                  document.body.appendChild(a);
+                }
+                create();
+                setTimeout(()=>{document.getElementById('card').remove();create();document.body.dataset.changed='again'},480);
+                setTimeout(()=>{document.getElementById('card').style.setProperty('display','flex','important');document.body.dataset.changed='done'},820);
+                const state=n=>getComputedStyle(document.getElementById(n)).display==='none'?'H':'V';
+                Promise.all([get('/ads/promo.js'),get('/static/content.js')]).then(values=>setInterval(()=>{
+                    const rendered=['card','keep','safe','wall','good','test-link'].map(state).join('');
+                    const title=values.join('-')+'-'+rendered+'-'+document.body.dataset.changed;
+                    if(document.title!==title)document.title=title;
+                },120));
+                </script></html>"""
             "/novel/1","/novel/2" -> """<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
                 <meta property="og:novel:book_name" content="湖畔"><title>章节 $path</title><h1>第${path.last()}章</h1>
                 <div id="chaptercontent">傍晚的渡口。<br><br>一只白鸟停在树梢。<form>忽略字段</form></div>

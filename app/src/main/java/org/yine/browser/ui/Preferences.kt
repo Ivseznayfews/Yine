@@ -32,6 +32,10 @@ fun Preferences(browser: Browser) {
         ToggleSetting(R.drawable.ic_sliders_horizontal,"顶部地址栏","导航按钮仍在底部",lib.topAddress) {lib.topAddress=it}
         ToggleSetting(R.drawable.ic_globe,"显示完整网址","可在地址栏查看路径和参数",lib.fullUrl) {lib.fullUrl=it}
         ToggleSetting(R.drawable.ic_move,"滑动切换标签","在地址栏左右滑动",lib.swipeTabs) {lib.swipeTabs=it}
+        ToggleSetting(R.drawable.ic_image,"网页缩略预览","仅在内存保留普通网页的预览，关闭后立即清除",lib.tabPreviews) {
+            lib.tabPreviews=it
+            if (!it) browser.tabs.forEach { tab -> tab.preview=null }
+        }
         ToggleSetting(R.drawable.ic_search,"本机地址建议","匹配书签、历史与当前模式的标签",lib.localSuggestions) {lib.localSuggestions=it}
     }
     SectionTitle("加载网页")
@@ -115,23 +119,6 @@ fun ClearOptions(browser: Browser) {
         Modifier.fillMaxWidth().height(46.dp),enabled=history || cookies || cache || downloads,
         colors=ButtonDefaults.buttonColors(containerColor=colors.error)) { Text("确认清除所选数据") }
     TextButton({ browser.panel=Panel.SETTINGS },Modifier.fillMaxWidth()) { Text("取消") }
-}
-
-@Composable
-fun CustomFilters(browser: Browser) {
-    val shield=browser.shield
-    var value by remember { mutableStateOf(shield.custom.sorted().joinToString("\n")) }
-    var error by remember { mutableStateOf(false) }
-    Text("每行一个域名，最多 500 个。包含相应子域名的网页资源也会被拦截。直接打开该网站不受影响。",color=colors.onSurfaceVariant,lineHeight=22.sp)
-    OutlinedTextField(value,{ value=it.take(65536); error=false },Modifier.fillMaxWidth(),minLines=5,maxLines=12,
-        label={Text("拦截域名")},isError=error,shape=RoundedCornerShape(18.dp))
-    if (error) Text("请检查域名格式和数量。无需填写协议、端口和路径。",color=colors.error)
-    Button({
-        if (shield.rules(value)) {
-            browser.notifyUser("已保存 ${shield.custom.size} 条自定义规则")
-            if (browser.tab.hasPage) browser.reload() else browser.panel=Panel.SHIELD
-        } else error=true
-    },Modifier.fillMaxWidth()) {Text("保存并应用")}
 }
 
 @Composable

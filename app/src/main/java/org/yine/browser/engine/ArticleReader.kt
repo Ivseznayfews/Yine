@@ -42,7 +42,10 @@ class PageConnection {
         ticket = null
     }
 
-    suspend fun read(novel: Boolean = false): String? {
+    suspend fun read(novel: Boolean = false): String? =
+        command(JSONObject().put("action","read").put("novel",novel))
+
+    suspend fun command(options: JSONObject): String? {
         while (active == null) delay(70)
         val port = active ?: return null
         val request = CompletableDeferred<String?>()
@@ -50,7 +53,7 @@ class PageConnection {
         response = request
         ticket = UUID.randomUUID().toString()
         return try {
-            port.postMessage(JSONObject().put("id",ticket).put("action","read").put("novel",novel))
+            port.postMessage(options.put("id",ticket))
             request.await()
         } finally {
             if (response === request) { response = null; ticket = null }

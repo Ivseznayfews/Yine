@@ -76,8 +76,9 @@ fun TabList(browser: Browser) {
         if (groups.isNotEmpty()) FilterRibbon(listOf<String?>(null)+groups, group, { it ?: "全部分组" }) { group = it }
         if (shown.isEmpty()) EmptyState(if (privateOnly) R.drawable.ic_hat_glasses else R.drawable.ic_square_stack,
             if (query.isNotBlank()) "没有匹配的标签" else "还没有打开标签", "可从下方新建标签")
-        LazyColumn(Modifier.weight(1f, fill = false), state = list, verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            items(shown) { tab ->
+        if (browser.library.tabGrid) key(privateOnly,group,query) { TabGrid(browser,shown) }
+        else LazyColumn(Modifier.weight(1f, fill = false), state = list, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            items(shown,key={it.cardId}) { tab ->
                 val current = tab === browser.tab
                 val accent = toolTints()[Math.floorMod(tab.group.hashCode(),4)]
                 fun menu() { browser.tabTarget = tab; browser.panel = Panel.TAB_ACTIONS }

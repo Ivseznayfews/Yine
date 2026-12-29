@@ -43,6 +43,7 @@ import org.yine.browser.data.TabOptions
 import org.yine.browser.data.BookmarkFiles
 
 enum class Panel {
+    PICK_ELEMENT, BLOCK_LOG, ELEMENT_RULES,
     NOVEL, NOVELS,
     EDIT_BOOKMARK, IMPORT_BOOKMARKS, TAB_ACTIONS, RECENT, JOURNEY, READER, SAVED, PRIVACY,
     TRANSLATE, CUSTOM_FILTERS, EXTERNAL, PAGE_TOOLS, SHORTCUT, PREFERENCES,
@@ -53,6 +54,7 @@ enum class Panel {
 data class WebDownload(val url: String, val name: String, val agent: String)
 
 class Tab(val privateMode: Boolean = false, initial: Link = Link("", ""), val supplemental: Boolean = false) {
+    val cardId = java.util.UUID.randomUUID().toString()
     var group by mutableStateOf("")
     var pinned by mutableStateOf(false)
     var journey by mutableStateOf<List<Pair<Int,Link>>>(emptyList())
@@ -66,6 +68,11 @@ class Tab(val privateMode: Boolean = false, initial: Link = Link("", ""), val su
     }
     val search = SearchState()
     val connection = PageConnection()
+    val blocks = PageBlocks()
+    var preview by mutableStateOf<android.graphics.Bitmap?>(null)
+        internal set
+    internal var previewTime = 0L
+    var undoElement by mutableStateOf<String?>(null)
     var deviceAccess by mutableStateOf(false)
     var detectedLanguage by mutableStateOf("")
     var translating by mutableStateOf(false)
@@ -129,6 +136,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
     var externalAction by mutableStateOf<ExternalAction?>(null)
         private set
     val shield = Shield.get(app)
+    val inspector = AdInspector(this)
     var download by mutableStateOf<WebDownload?>(null)
     private val rules = viewModelScope.async(Dispatchers.Default, start = CoroutineStart.LAZY) { LocalRules.read(app) }
     val tabs = mutableStateListOf<Tab>()
@@ -189,6 +197,10 @@ class Browser(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { shield.special; shield.guardSource; shield.inspectSource }
+                .onFailure { notifyUser("广告加强规则载入失败") }
+        }
         viewModelScope.launch(Dispatchers.IO) { runCatching { Images.purge(app) } }
         val workspace = library.workspace()
         tabs.addAll(workspace.pages.mapIndexed { i, link ->
@@ -283,6 +295,8 @@ class Browser(app: Application) : AndroidViewModel(app) {
      * and immediately restore it via history.replaceState. Wait for that same-site
      * transition to settle, but invalidate a changed engine or query immediately. */
     internal fun pageLocation(t: Tab, url: String) {
+        if (t.url!=url) t.preview=null
+        if (t===tab && t.url!=url && panel in setOf(Panel.PICK_ELEMENT,Panel.BLOCK_LOG)) panel=null
         t.url = url
         if (SearchPage.parse(url) == null) t.refreshSearchOnSelect = false
         val previous = t.search.page
@@ -299,6 +313,10 @@ class Browser(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun pageStarting(t: Tab, url: String) {
+        t.preview=null
+        if (t.blink==null) t.blocks.reset()
+        t.undoElement=null
+        if (t===tab && panel in setOf(Panel.PICK_ELEMENT,Panel.BLOCK_LOG)) panel=null
         if (t.session != null && prompts.current?.owner === t.session) prompts.dismiss()
         t.immersive = false
         t.detectedLanguage=""
@@ -468,6 +486,10 @@ class Browser(app: Application) : AndroidViewModel(app) {
 
     fun newWindow(opener: Tab, url: String): GeckoResult<GeckoSession>? {
         if (!pageCanPrompt(opener) || library.blockPopups || Address.external(url) == null) return null
+        if (shield.unwanted(opener.url,url,true)) {
+            opener.blocks.redirect()
+            return null
+        }
         val target = newTab(opener.privateMode) ?: return null
         target.system = false
         target.home = false
@@ -492,6 +514,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
         if (next !in tabs) return
         panel = null
         if (tab === next) return
+        tab.undoElement=null
         uploads.dismiss()
         webPermissions.cancel()
         releaseDevices(tab)
@@ -633,6 +656,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
     }
 
     private fun dispose(t: Tab) {
+        t.preview=null
         webPermissions.cancel(t)
         t.deviceAccess = false
         t.immersive = false
@@ -682,6 +706,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
 
     fun home() {
         panel = null
+        tab.preview=null
         tab.immersive=false
         webPermissions.cancel()
         releaseDevices(tab)
@@ -699,6 +724,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
 
     fun back() {
         when {
+            panel in setOf(Panel.BLOCK_LOG, Panel.ELEMENT_RULES, Panel.CUSTOM_FILTERS) -> panel=Panel.SHIELD
             panel == Panel.NOVEL && novel.openFromShelf -> panel = Panel.NOVELS
             panel == Panel.READER && reader.saved != null -> panel = Panel.SAVED
             panel != null -> panel = null
@@ -730,6 +756,18 @@ class Browser(app: Application) : AndroidViewModel(app) {
         tab.search.begin(tab.url, library.nativeSearch, refresh = true)
         if (tab.error != null || !tab.hasEngine) navigate(tab.url)
         else tab.blink?.view?.reload() ?: tab.session?.reload()
+    }
+
+    fun filtersChanged(reload: Boolean = true) {
+        tabs.forEach { it.blink?.configureSearch() }
+        val owner = tab
+        val url = owner.url
+        if (!reload || !owner.hasPage) return
+        panel=null
+        fun refresh() {
+            if (owner===tab && owner.hasPage && owner.url==url && panel==null && foreground) this@Browser.reload()
+        }
+        if (owner.system) refresh() else shield.afterChange(::refresh)
     }
 
     fun toggleDesktop() {
@@ -833,6 +871,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
 
     fun clearData(historyFrom: Long? = Long.MIN_VALUE, cookies: Boolean = true,
                   cache: Boolean = true, downloadList: Boolean = false) {
+        if (cache || cookies || historyFrom!=null) tabs.forEach { it.preview=null }
         if (historyFrom != null) {
             library.forgetSince(historyFrom)
             recent.clear()

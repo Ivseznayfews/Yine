@@ -31,8 +31,10 @@ class SearchRenderingTest {
         val rows = if (bing) """
             <ol id="b_results">
               <li class="b_algo" id="keep"><a href="https://example.org/dict"><h2>你好 · 词典</h2></a>
-                <div class="b_caption"><p>下载和红包只是本条内容中提到的两个词。</p></div></li>
+                <div class="b_caption"><p>下载和红包只是本条内容中提到的两个词。<span>赞助内容</span></p></div></li>
               <li class="b_algo" id="paid"><span>Sponsored</span><h2><a href="https://paid.invalid">推荐下载</a></h2></li>
+              <li class="b_algo" id="split"><span><em>赞</em>&#8203;<em>助</em><em>内容</em></span>
+                <h2><a href="https://paid.invalid/split">付费推荐</a></h2></li>
               <li class="b_algo"><h2><a href="javascript:void(0)">坏链接</a></h2></li>
             </ol>""" else """
             <div id="results">
@@ -42,6 +44,7 @@ class SearchRenderingTest {
               </div>
               <div class="c-result" id="paid"><h3><a href="https://paid.invalid">推荐下载</a></h3>
                 <span class="ec-tuiguang">广告</span></div>
+              <div class="c-result" data-ad-label="推广链接" id="split"><h3><a href="https://paid.invalid/split">付费推荐</a></h3></div>
               <div class="c-result"><h3><a href="intent://wrong">坏链接</a></h3></div>
             </div>"""
         val banner = if (bing) "<b>微软必应</b><small>智能精准匹配内容　无痕搜索</small><button>点 击<br>下 载</button>"
@@ -125,7 +128,7 @@ class SearchRenderingTest {
         rule.onNodeWithText("推荐下载").assertDoesNotExist()
         rule.onNodeWithText("原网页").performClick()
         rule.waitUntil(4000) { evaluate(web, "getComputedStyle(document.getElementById('promo')).display==='none'") == "true" }
-        assertEquals("true", evaluate(web, "getComputedStyle(document.getElementById('paid')).display==='none'"))
+        assertEquals("true", evaluate(web, "['paid','split'].every(id=>getComputedStyle(document.getElementById(id)).display==='none')"))
         assertEquals("true", evaluate(web, "['keep','good'].every(id=>getComputedStyle(document.getElementById(id)).display!=='none')"))
         evaluate(web, "recreate(); window.scrollTo(0,520);")
         rule.waitUntil(4000) { evaluate(web,"getComputedStyle(document.getElementById('promo')).display==='none'") == "true" }

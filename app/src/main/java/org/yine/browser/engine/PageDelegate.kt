@@ -34,6 +34,12 @@ internal class PageDelegate(private val browser: Browser, private val tab: Tab) 
 
     override fun onLoadRequest(session: GeckoSession, request: LoadRequest): GeckoResult<AllowOrDeny>? {
         if (tab.session !== session || !tab.allowsNavigation(request.uri)) return GeckoResult.deny()
+        val popup = request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW
+        if (!request.isDirectNavigation && !request.isRedirect && !tab.supplemental && !tab.home &&
+            (popup || !request.hasUserGesture) && browser.shield.unwanted(tab.url,request.uri,popup)) {
+            tab.blocks.redirect()
+            return GeckoResult.deny()
+        }
         if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW &&
             (browser.library.blockPopups || !request.hasUserGesture || !selected || session !== tab.session)) return GeckoResult.deny()
         if (browser.library.httpsOnly && Address.requiresUpgrade(request.uri)) {

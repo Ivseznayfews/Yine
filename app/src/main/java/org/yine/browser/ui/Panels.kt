@@ -48,6 +48,8 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
             Panel.PRIVACY -> "隐私与权限"
             Panel.PREFERENCES -> "浏览偏好"
             Panel.CUSTOM_FILTERS -> "自定义过滤"
+            Panel.BLOCK_LOG -> "本页拦截明细"
+            Panel.ELEMENT_RULES -> "已屏蔽元素"
             Panel.EXTERNAL -> "外部应用"
             Panel.SHORTCUT -> "添加到手机桌面"
             Panel.TRANSLATE -> "网页翻译"
@@ -81,7 +83,12 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
                 Text(header, color = colors.onSurface, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (panel == Panel.HISTORY && browser.library.history.isNotEmpty())
                     TextButton({ browser.panel = Panel.CLEAR_HISTORY }) { Text("清空", color = colors.error) }
-                if (panel == Panel.TABS) TextButton({ browser.panel = Panel.CLOSE_ALL }) { Text("关闭全部", color = colors.error) }
+                if (panel == Panel.TABS) {
+                    val grid=browser.library.tabGrid
+                    Action(if (grid) R.drawable.ic_menu else R.drawable.ic_layout_grid,
+                        if (grid) "切换列表视图" else "切换卡片视图",colors.primary,size=20.dp) { browser.library.tabGrid=!grid }
+                    TextButton({ browser.panel = Panel.CLOSE_ALL }) { Text("关闭全部", color = colors.error) }
+                }
                 if (panel == Panel.RECENT) TextButton({ browser.recent.clear() }) { Text("清空",color=colors.error) }
                 Action(R.drawable.ic_x, "关闭面板", colors.onSurfaceVariant, size = 20.dp) { browser.panel = null }
             }
@@ -102,6 +109,8 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
                             Panel.PRIVACY -> Privacy(browser,actions)
                             Panel.PREFERENCES -> Preferences(browser)
                             Panel.CUSTOM_FILTERS -> CustomFilters(browser)
+                            Panel.BLOCK_LOG -> BlockLog(browser)
+                            Panel.ELEMENT_RULES -> ElementRules(browser)
                             Panel.EXTERNAL -> ExternalLink(browser,actions)
                             Panel.SHORTCUT -> DesktopShortcut(browser,actions)
                             Panel.TRANSLATE -> Translate(browser)
@@ -232,7 +241,7 @@ private fun Toolbox(browser: Browser, actions: Actions) {
     ))
     TileGrid(listOf(
         Tile(R.drawable.ic_key_round, "密码保管器") { browser.panel = Panel.VAULT },
-        Tile(R.drawable.ic_shield_check, "广告过滤", browser.shield.enabled) { browser.panel = Panel.SHIELD },
+        Tile(R.drawable.ic_shield_check, "广告过滤", browser.shield.activeFor(browser.shield.host(tab.url))) { browser.panel = Panel.SHIELD },
         Tile(R.drawable.ic_sliders_horizontal, "快捷访问") { browser.panel = Panel.APPEARANCE },
         Tile(R.drawable.ic_layers_2, "切换内核", tab.system) { browser.panel = Panel.ENGINE }
     ))
@@ -301,7 +310,9 @@ private fun SiteInfo(browser: Browser) {
     }
     Group {
         Setting(R.drawable.ic_layers_2, "切换内核", if (tab.system) "系统 WebView · Blink" else "GeckoView · Gecko") { browser.panel = Panel.ENGINE }
-        Setting(R.drawable.ic_shield_ban, "广告过滤") { browser.panel = Panel.SHIELD }
+        Setting(R.drawable.ic_shield_ban, "广告过滤", if (!browser.shield.activeFor(site)) "本网站已关闭"
+            else if (browser.shield.enhancedFor(site)) "加强拦截" else "标准拦截") { browser.panel = Panel.SHIELD }
+        if (browser.inspector.supported(tab)) Setting(R.drawable.ic_scan_qr_code,"点选屏蔽","手动隐藏本网站的广告") { browser.panel=Panel.PICK_ELEMENT }
         if (!tab.system) Setting(R.drawable.ic_shield_check, "Gecko 跟踪保护", if (browser.library.tracking) "本次加载已拦截 ${tab.blocked} 次请求" else "未开启",
             trailing = { Switch(browser.library.tracking, null) }) {
             browser.library.protect(!browser.library.tracking)
