@@ -60,7 +60,8 @@ fun Settings(browser: Browser, actions: Actions) {
                 if (library.engine == engine) Glyph(R.drawable.ic_check, size = 17.dp, tint = colors.primary)
             }
         }
-        Setting(R.drawable.ic_feather, "原生搜索", "四个引擎的网页结果都在本机排版，每页约 20 条",
+        Setting(R.drawable.ic_feather, "原生搜索",
+            if (library.nativeSearch) "伊涅在本机排版搜索结果，每页约 20 条" else "使用搜索引擎原网页，开启后由伊涅排版",
             trailing = { Switch(library.nativeSearch, null) }, action = browser::toggleNativeSearch)
         Setting(R.drawable.ic_type, "网页字号", trailing = {
             Row(verticalAlignment = Alignment.CenterVertically) {

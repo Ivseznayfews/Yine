@@ -1,6 +1,6 @@
 # 伊涅 Yine
 
-伊涅是一款中文 Android 浏览器，使用 Kotlin 和 Jetpack Compose 开发。0.6.0 是本地签名的预览版，支持 Android 8.0 及以上系统。首页的快捷访问初始为空，添加、修改和删除都由你决定。
+伊涅是一款中文 Android 浏览器，使用 Kotlin 和 Jetpack Compose 开发。0.6.1 是本地签名的预览版，支持 Android 8.0 及以上系统。首页的快捷访问初始为空，添加、修改和删除都由你决定。
 
 <p>
   <img src="docs/screenshots/home.png" width="220" alt="晨湖首页">
@@ -12,28 +12,32 @@
 
 ## 安装
 
-使用同签名的 0.1.0 至 0.5.0 预览版时，可直接安装同架构的 0.6.0 覆盖升级。请保留原应用和本地数据。新版仍使用同一包名和签名证书。
+使用同签名的 0.1.0 至 0.6.0 预览版时，可直接安装同架构的 0.6.1 覆盖升级。请保留原应用和本地数据。新版仍使用同一包名和签名证书。
 
-从 [GitHub Releases](https://github.com/Ivseznayfews/Yine/releases/tag/v0.6.0) 选择对应的安装包。直接在手机打开 APK，或使用 Android Platform Tools 安装。只在自己的设备上确认安装。
+从 [GitHub Releases](https://github.com/Ivseznayfews/Yine/releases/tag/v0.6.1) 选择对应的安装包。直接在手机打开 APK，或使用 Android Platform Tools 安装。只在自己的设备上确认安装。
 
 | 设备 | 文件 |
 | --- | --- |
-| 大多数 Android 手机 | `Yine-0.6.0-arm64-v8a.apk` |
-| 使用 32 位 ARM 系统的旧手机 | `Yine-0.6.0-armeabi-v7a.apk` |
-| x86_64 模拟器 | `Yine-0.6.0-x86_64.apk` |
+| 大多数 Android 手机 | [Yine-0.6.1-arm64-v8a.apk](https://github.com/Ivseznayfews/Yine/releases/download/v0.6.1/Yine-0.6.1-arm64-v8a.apk) |
+| 使用 32 位 ARM 系统的旧手机 | `Yine-0.6.1-armeabi-v7a.apk` |
+| x86_64 模拟器 | `Yine-0.6.1-x86_64.apk` |
 
 在安装包所在目录执行以下命令，先查看设备支持的首选架构，再选择对应文件。
 
 ```sh
 adb shell getprop ro.product.cpu.abi
-adb install -r Yine-0.6.0-arm64-v8a.apk
+adb install -r Yine-0.6.1-arm64-v8a.apk
 ```
 
 预览版包名为 `org.yine.browser`，签名证书 SHA-256 为 `91fb6d6411e4b5214d96598c7fc8358f0e445298ee08f752050006b70fa7da7e`。覆盖更新须使用相同的签名。自行开发可先安装包名带 `.debug` 的调试版，两份数据互相独立。**卸载、清除应用数据或系统密钥失效可能导致密码库永久丢失。** 请先使用测试账号。
 
 ## 自动更新
 
-第一次升级到 0.6.0 请手动覆盖安装。从本版开始，打开「设置 → 软件更新」可查看新版本、检查进度和安装更新。默认定期读取本仓库公开的版本清单，在不计流量的 Wi-Fi 下自动下载。安装前会核对文件完整性、包名、签名、版本和架构，再由 Android 请求确认。可关闭自动下载或自动检查。
+0.6.0 可从「设置 → 软件更新」检查新版。若旧版连不上 GitHub 或仍在使用 0.5.0 及更早版本，请先手动覆盖安装 0.6.1。
+
+- 默认先连 GitHub，失败时再尝试第三方镜像。可选「镜像优先」或「仅 GitHub」。镜像从 GitHub 代取文件，各地网络可用性会有差异。
+- 可选「AtomGit 独立更新」需手动填写托管伊涅发行版的公开仓库。未预设仓库，默认不会向 AtomGit 发起更新请求。
+- 默认定期检查，在不计流量的 Wi-Fi 下自动下载，可暂停和续传。安装前核对清单签名、文件摘要、包名、签名证书、版本和架构，最后由 Android 请求确认。可分别关闭自动下载和自动检查。
 
 [查看更新与 GitHub 发布步骤](docs/UPDATES.md) · [查看自动下载实测截图](docs/screenshots/update.png)
 
@@ -64,9 +68,11 @@ adb install -r Yine-0.6.0-arm64-v8a.apk
 - 首页工具箱 → 小说书架 → 导入本地 TXT。支持 16 MB 以内的 UTF-8、GB18030 和带字节序标记的 UTF-16。可识别中文章节和英文章节标题。未分章的长文按长度拆分。导入副本留在应用内，移除书籍不删除原始文件。
 - 在普通网页点「阅读模式」可提取正文、朗读、保存本地离线文章或导出文本。「更多工具」提供沉浸浏览、可见区域截图、打印和桌面快捷方式。网页翻译取决于 Gecko 运行环境和可用的语言包。
 
-## 四个引擎的原生搜索
+## 网页搜索和可选的原生搜索
 
-必应、百度、Google 和 DuckDuckGo 的普通网页结果默认使用原生搜索。伊涅在本机提取标题、链接和摘要，使用 Android 原生组件绘制列表。列表不嵌入网页的悬浮条、下载按钮、弹窗或脚本。在原生视图等待结果时也不会因为超时自动露出原网页。
+必应、百度、Google 和 DuckDuckGo 默认显示搜索引擎原网页，广告过滤继续生效。升级时保留手动设置过的偏好。
+
+打开「设置 → 原生搜索」后，伊涅在本机提取标题、链接和摘要，使用 Android 原生组件绘制列表。列表不嵌入网页的悬浮条、下载按钮、弹窗或脚本。在原生视图等待结果时也不会因为超时自动露出原网页。
 
 <p>
   <img src="docs/screenshots/bing-native-map.png" width="235" alt="必应的 AI 总结、来源和地图">

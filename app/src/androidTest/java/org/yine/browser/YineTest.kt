@@ -1,5 +1,7 @@
 package org.yine.browser
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.WindowManager
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -8,12 +10,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
+import org.yine.browser.data.Library
 import org.yine.browser.data.Tools
 import org.yine.browser.data.SearchEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import org.yine.browser.engine.Browser
 import org.yine.browser.engine.Panel
+import org.yine.browser.engine.SearchState
 import org.yine.browser.engine.downloadName
 
 @RunWith(AndroidJUnit4::class)
@@ -71,13 +75,42 @@ class YineTest {
         assertEquals("yine-test.txt", name)
     }
 
+    @Test fun webResultsAreDefaultAndExplicitChoicesSurviveRestart() {
+        val app=rule.activity.applicationContext
+        val name="search_preference_test"
+        val context=object : ContextWrapper(app) {
+            override fun getSharedPreferences(key: String, mode: Int) =
+                app.getSharedPreferences(name,Context.MODE_PRIVATE)
+        }
+        app.deleteSharedPreferences(name)
+        try {
+            val fresh=Library(context)
+            assertFalse(fresh.nativeSearch)
+            val state=SearchState()
+            for (engine in SearchEngine.entries) {
+                state.begin(engine.search("local-fixture"),fresh.nativeSearch)
+                assertFalse(state.showing)
+                assertNull(state.page)
+            }
+            fresh.preferNativeSearch(true)
+            val enabled=Library(context)
+            assertTrue(enabled.nativeSearch)
+            state.begin(SearchEngine.BING.search("local-fixture"),enabled.nativeSearch)
+            assertTrue(state.showing)
+            enabled.preferNativeSearch(false)
+            assertFalse(Library(context).nativeSearch)
+        } finally { app.deleteSharedPreferences(name) }
+    }
+
     @Test fun transientBingHistoryEntryDoesNotDiscardTheNewResults() {
         val model = rule.runOnIdle { browser }
         val original = model.tab
+        val native = model.library.nativeSearch
         val url = SearchEngine.BING.search("local-fixture")
         val tab = rule.runOnIdle { requireNotNull(model.newTab(false)) }
         try {
             rule.runOnUiThread {
+                model.library.preferNativeSearch(true)
                 model.pageLocation(tab, url)
                 val row = JSONObject().put("title","搜索结果").put("href","https://example.invalid/")
                 assertTrue(tab.search.receive(JSONObject().put("url",url).put("items", JSONArray().put(row))))
@@ -94,7 +127,11 @@ class YineTest {
             }
             rule.waitUntil(3000) { rule.runOnUiThread { !tab.search.showing } }
         } finally {
-            rule.runOnUiThread { model.select(original); model.close(tab) }
+            rule.runOnUiThread {
+                model.library.preferNativeSearch(native)
+                model.select(original)
+                model.close(tab)
+            }
         }
     }
 

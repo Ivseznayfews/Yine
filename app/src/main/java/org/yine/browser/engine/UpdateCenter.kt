@@ -18,6 +18,10 @@ import androidx.core.content.edit
 import kotlinx.coroutines.*
 import org.yine.browser.BuildConfig
 import org.yine.browser.data.AppRelease
+import org.yine.browser.data.AtomRepository
+import org.yine.browser.data.UpdateRoute
+import org.yine.browser.data.UpdateSource
+import org.yine.browser.data.UpdateTransfer
 import java.io.IOException
 
 /** One transfer per process. A background job can prepare an APK but cannot launch the installer. */
@@ -32,6 +36,30 @@ class UpdateCenter private constructor(private val app: Application) {
 
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private val store=app.getSharedPreferences("updates",Context.MODE_PRIVATE)
+    internal var route by mutableStateOf(UpdateRoute.entries.firstOrNull {
+        it.name==store.getString("route",null)
+    } ?: UpdateRoute.AUTO)
+        private set
+    internal var repository by mutableStateOf(AtomRepository.parse(store.getString("atom_repo",null)))
+        private set
+    internal var lastSource by mutableStateOf(UpdateSource.entries.firstOrNull { it.name==store.getString("source",null) })
+        private set
+
+    internal fun chooseRoute(next: UpdateRoute, atom: AtomRepository?=null) {
+        if (busy || !supported || (next==UpdateRoute.ATOMGIT)!=(atom!=null)) return
+        if (route==next && repository?.path==atom?.path) return
+        route=next
+        repository=atom
+        lastSource=null
+        lastCheck=0L
+        store.edit {
+            putString("route",next.name)
+            putString("atom_repo",atom?.path)
+            remove("source")
+            remove("last")
+        }
+        check()
+    }
     private val files=UpdateFiles(app)
     private var task: Job?=null
     private var automatic=false
@@ -60,6 +88,10 @@ class UpdateCenter private constructor(private val app: Application) {
         private set
     var progress by mutableFloatStateOf(0f)
         private set
+    var savedBytes by mutableLongStateOf(0L)
+        private set
+    var downloading by mutableStateOf(false)
+        private set
     val notice: String? get() = available?.let { if (ready) "安装 ${it.version}" else "发现 ${it.version}" }
 
     private fun wifi(): Network? {
@@ -68,7 +100,8 @@ class UpdateCenter private constructor(private val app: Application) {
         val caps=service.getNetworkCapabilities(active) ?: return null
         return active.takeIf { caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) }
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) }
     }
 
     fun onForeground() {
@@ -118,10 +151,13 @@ class UpdateCenter private constructor(private val app: Application) {
         val job=scope.launch(start=CoroutineStart.LAZY) {
             try { block() }
             catch (cancel: CancellationException) { throw cancel }
-            catch (_: UpdateFiles.NoSpace) { error="存储空间不足，请清理后重试" }
-            catch (_: IOException) { error="暂时无法从 GitHub 获取更新，请检查网络后重试" }
+            catch (_: UpdateTransfer.NoSpace) { error="存储空间不足，请清理后重试" }
+            catch (_: IOException) {
+                error=if (route==UpdateRoute.ATOMGIT) "无法获取 AtomGit 更新，请检查网络、仓库地址和发行版附件"
+                else "暂时无法获取更新，请检查网络或切换更新线路"
+            }
             catch (_: Exception) { error="版本或安装包验证失败，已停止更新" }
-            finally { busy=false; automatic=false; status=""; progress=0f }
+            finally { busy=false; automatic=false; downloading=false; status=""; progress=0f }
         }
         task=job
         job.start()
@@ -149,20 +185,27 @@ class UpdateCenter private constructor(private val app: Application) {
     fun check() { launchWork { if (!initialized) prepare(false); fetch(); prepare(enabled) } }
 
     private suspend fun fetch() {
-        status="正在检查 GitHub 正式版"
+        status="正在检查正式版"
         attempt=System.currentTimeMillis()
         store.edit {
             putString("checked_build",BuildConfig.VERSION_NAME)
             putLong("last",lastCheck)
             putLong("attempt",attempt)
         }
-        val latest=withContext(Dispatchers.IO) { files.latest() }
+        val latest=route.attempt { source ->
+            status="正在检查更新 · "+source.label
+            val result=withContext(Dispatchers.IO) { files.latest(source,repository) }
+            result.checkFreshness(BuildConfig.VERSION_NAME,available)
+            lastSource=source
+            result
+        }
         val newer=latest.takeIf { it.newerThan(BuildConfig.VERSION_NAME) }
         if (available!=newer) { ready=false; initialized=false; suppress(null) }
         available=newer
         lastCheck=System.currentTimeMillis()
         store.edit {
             putLong("last",lastCheck)
+            putString("source",lastSource?.name)
             putString("version",newer?.version)
             putString("abi",newer?.abi)
             putString("hash",newer?.sha256)
@@ -180,6 +223,7 @@ class UpdateCenter private constructor(private val app: Application) {
                 catch (cancel: CancellationException) { throw cancel }
                 catch (_: Exception) { files.clean(null); false }
             }
+            savedBytes=if (release==null || ready) 0L else withContext(Dispatchers.IO) { files.savedBytes(release) }
             initialized=true
         }
         if (release==null || ready || !allowAuto || !enabled || !wifiDownload || suppressed==release.version) return
@@ -195,23 +239,35 @@ class UpdateCenter private constructor(private val app: Application) {
 
     private suspend fun transfer(release: AppRelease,network: Network?) {
         ready=false
-        status="正在下载 ${release.version}"
-        withContext(Dispatchers.IO) {
-            files.download(release,network) { received,total ->
-                progress=received.toFloat()/total
-                if (received==total) status="正在核对安装包和签名"
+        downloading=true
+        try {
+            route.attempt(lastSource) { source ->
+                progress=0f
+                status="正在下载 ${release.version} · "+source.label
+                withContext(Dispatchers.IO) {
+                    files.download(release,network,source,repository) { received,total ->
+                        savedBytes=received
+                        progress=if (total>0) received.toFloat()/total else 0f
+                        if (received==total) status="正在核对安装包和签名"
+                    }
+                }
+                lastSource=source
+                store.edit { putString("source",source.name) }
             }
+            ready=true
+        } finally {
+            savedBytes=withContext(NonCancellable+Dispatchers.IO) { files.savedBytes(release) }
         }
-        ready=true
     }
 
-    fun cancel() { suppress(available?.version); task?.cancel() }
+    fun cancel() { if (downloading) suppress(available?.version); task?.cancel() }
 
     fun discard() {
         launchWork {
             suppress(available?.version)
             ready=false
             withContext(Dispatchers.IO) { files.clean(null) }
+            savedBytes=0L
         }
     }
 

@@ -96,7 +96,7 @@ class Library(context: Context) {
         private set
     var tracking by mutableStateOf(prefs.getBoolean("tracking", true))
         private set
-    var nativeSearch by mutableStateOf(prefs.getBoolean("native_search", true))
+    var nativeSearch by mutableStateOf(prefs.getBoolean("native_search", false))
         private set
     var remember by mutableStateOf(prefs.getBoolean("remember", true))
         private set

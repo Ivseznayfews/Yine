@@ -10,22 +10,30 @@ import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.yine.browser.data.AppRelease
+import org.yine.browser.data.AtomRepository
+import org.yine.browser.data.SignedIndex
+import org.yine.browser.data.UpdateSource
+import org.yine.browser.data.UpdateTransfer
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.security.MessageDigest
+import java.security.cert.CertificateFactory
 import java.util.zip.ZipFile
 import javax.net.ssl.HttpsURLConnection
 
 /** Only public release assets. This client has no access to the browser's cookie stores. */
 internal class UpdateFiles(private val app: Context) {
     private val directory get() = File(app.cacheDir,"verified-updates")
-    private val partial get() = File(app.cacheDir,"yine-update.part")
+    private val incomplete get() = File(app.cacheDir,"pending-updates")
+    private fun partial(release: AppRelease) = File(incomplete,release.sha256+".part")
+    fun savedBytes(release: AppRelease) = partial(release).length()
     fun file(release: AppRelease) = File(directory,release.filename)
 
     fun clean(keep: AppRelease?) {
-        partial.delete()
+        File(app.cacheDir,"yine-update.part").delete()
+        incomplete.listFiles()?.filter { it.name!=keep?.sha256?.plus(".part") }?.forEach { it.delete() }
         directory.listFiles()?.filter { it.name!=keep?.filename }?.forEach { it.delete() }
     }
 
@@ -33,28 +41,40 @@ internal class UpdateFiles(private val app: Context) {
         Build.SUPPORTED_ABIS.first { it in AppRelease.architectures && archive.getEntry("lib/$it/libxul.so")!=null }
     }
 
-    private suspend fun <T> request(url: String, network: Network?,
-                                    read: suspend (InputStream,Long,String?)->T): T {
-        var uri = URI(url)
+    private suspend fun <T> request(url: String, network: Network?, source: UpdateSource, offset: Long=0L,
+                                    metadata: Boolean=false, read: suspend (InputStream,Long,String?,String?)->T): T {
+        var uri = source.address(url)
         var tagged: String? = null
         repeat(5) {
             currentCoroutineContext().ensureActive()
-            require(AppRelease.allowedDownload(uri))
-            if (uri.host=="github.com" && uri.toString()!=AppRelease.MANIFEST) {
-                if (url!=AppRelease.MANIFEST) require(uri.toString()==url)
-                tagged=uri.toString()
+            val target=source.upstream(uri,url)
+            if (target.host=="github.com" && target.toString()!=AppRelease.MANIFEST) {
+                tagged=target.toString()
             }
             val connection = (network?.openConnection(uri.toURL()) ?: uri.toURL().openConnection()) as HttpsURLConnection
             try {
                 connection.instanceFollowRedirects=false
                 connection.useCaches=false
-                connection.connectTimeout=12000
-                connection.readTimeout=18000
+                connection.connectTimeout=7500
+                connection.readTimeout=if (metadata) 9000 else 18000
                 connection.setRequestProperty("Accept-Encoding","identity")
                 connection.setRequestProperty("User-Agent","Yine-Android-Updater")
+                if (metadata) connection.setRequestProperty("Cache-Control","no-cache")
+                if (offset>0L) connection.setRequestProperty("Range","bytes=$offset-")
                 when (val status=connection.responseCode) {
-                    301,302,303,307,308 -> uri=uri.resolve(requireNotNull(connection.getHeaderField("Location")))
-                    200 -> return connection.inputStream.use { read(it,connection.contentLengthLong,tagged) }
+                    301,302,303,307,308 -> {
+                        val next=URI(requireNotNull(connection.getHeaderField("Location")))
+                        uri=if (next.isAbsolute) next else uri.resolve(next)
+                    }
+                    200,206 -> {
+                        val range=if (status==206) {
+                            if (offset==0L) throw UpdateTransfer.RetryFull()
+                            connection.getHeaderField("Content-Range") ?: throw UpdateTransfer.RetryFull()
+                        } else null
+                        if (connection.contentType.orEmpty().startsWith("text/html",true)) throw IOException("Unexpected page")
+                        return connection.inputStream.use { read(it,connection.contentLengthLong,tagged,range) }
+                    }
+                    416 -> throw UpdateTransfer.RetryFull()
                     else -> throw IOException("HTTP $status")
                 }
             } finally { connection.disconnect() }
@@ -62,56 +82,74 @@ internal class UpdateFiles(private val app: Context) {
         throw IOException("Too many redirects")
     }
 
-    suspend fun latest(): AppRelease {
+    @Suppress("DEPRECATION")
+    private fun installedKey(): java.security.PublicKey {
+        val flags=if (Build.VERSION.SDK_INT>=28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val info=app.packageManager.getPackageInfo(app.packageName,flags)
+        val cert=if (Build.VERSION.SDK_INT>=28) info.signingInfo?.apkContentsSigners else info.signatures
+        val bytes=requireNotNull(cert?.singleOrNull()).toByteArray()
+        return CertificateFactory.getInstance("X.509").generateCertificate(bytes.inputStream()).publicKey
+    }
+
+    private suspend fun readText(input: InputStream, length: Long, limit: Int): String {
+        require(length<=limit)
+        val bytes=ByteArray(limit+1)
+        var offset=0
+        while (offset<bytes.size) {
+            currentCoroutineContext().ensureActive()
+            val n=input.read(bytes,offset,bytes.size-offset)
+            if (n<0) break
+            offset+=n
+        }
+        require(offset<=limit && (length<0 || length==offset.toLong()))
+        return String(bytes,0,offset,Charsets.UTF_8)
+    }
+
+    suspend fun latest(source: UpdateSource, repository: AtomRepository?): AppRelease {
         val abi=installedAbi()
-        return request(AppRelease.MANIFEST,null) { input,length,tagged ->
-            require(length<=AppRelease.MAX_LIST)
-            val bytes=ByteArray(AppRelease.MAX_LIST+1)
-            var offset=0
-            while (offset<bytes.size) {
-                currentCoroutineContext().ensureActive()
-                val n=input.read(bytes,offset,bytes.size-offset)
-                if (n<0) break
-                offset+=n
+        val atom=if (source==UpdateSource.ATOMGIT) requireNotNull(repository) else null
+        val version=atom?.let {
+            request(it.latest,null,source,metadata=true) { input,length,_,_ ->
+                AtomRepository.version(readText(input,length,AtomRepository.MAX_METADATA))
             }
-            require(offset<=AppRelease.MAX_LIST && (length<0 || length==offset.toLong()))
-            val release=AppRelease.parse(String(bytes,0,offset,Charsets.UTF_8),abi)
+        }
+        val manifest=if (atom!=null) atom.manifest(requireNotNull(version)) else AppRelease.MANIFEST
+        return request(manifest,null,source,metadata=true) { input,length,tagged,_ ->
+            val text=readText(input,length,AppRelease.MAX_LIST)
+            SignedIndex.verify(text,installedKey())
+            val release=AppRelease.parse(text,abi)
+            require(version==null || version==release.version)
             require(tagged==null || tagged==release.manifestUrl)
             release
         }
     }
 
-    suspend fun download(release: AppRelease, wifi: Network?, progress: (Long,Long)->Unit) {
-        clean(null)
-        try {
-            request(release.url,wifi) { input,size,_ ->
-                require(size in 1..AppRelease.MAX_APK)
-                // Leave room for the installer's working copy without evicting other apps' caches.
-                if (StatFs(app.cacheDir.absolutePath).availableBytes < size*2 + 32L*1024*1024) throw NoSpace()
-                partial.outputStream().buffered().use { output ->
-                    val buffer=ByteArray(64*1024)
-                    var written=0L
-                    var last=-1
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val n=input.read(buffer)
-                        if (n<0) break
-                        written+=n
-                        require(written<=size)
-                        output.write(buffer,0,n)
-                        val percent=(100*written/size).toInt()
-                        if (percent!=last) { progress(written,size); last=percent }
-                    }
-                    if (written!=size) throw IOException("Short response")
-                }
+    suspend fun download(release: AppRelease, wifi: Network?, source: UpdateSource, repository: AtomRepository?,
+                         progress: (Long,Long)->Unit) {
+        clean(release)
+        if (!incomplete.isDirectory && !incomplete.mkdirs()) throw IOException()
+        val part=partial(release)
+        val offset=part.length().takeIf { it in 1 until AppRelease.MAX_APK } ?: 0L
+        suspend fun receive(from: Long) {
+            val url=if (source==UpdateSource.ATOMGIT) requireNotNull(repository).apk(release) else release.url
+            request(url,wifi,source,from) { input,length,_,range ->
+                val free=StatFs(app.cacheDir.absolutePath).availableBytes+part.length()-32L*1024*1024
+                UpdateTransfer.copy(part,input,if (range==null) 0 else from,length,range,free,progress)
             }
-            currentCoroutineContext().ensureActive()
-            if (!directory.isDirectory && !directory.mkdirs()) throw IOException()
-            // PackageManager expects a .apk suffix. A file is never offered to the installer before verification.
-            val saved=file(release)
-            if (!partial.renameTo(saved)) throw IOException()
-            try { verify(saved,release) } catch (e: Exception) { saved.delete(); throw e }
-        } finally { partial.delete() }
+        }
+        try {
+            receive(offset)
+        } catch (retry: UpdateTransfer.RetryFull) {
+            part.delete()
+            if (offset==0L) throw retry
+            receive(0)
+        }
+        currentCoroutineContext().ensureActive()
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException()
+        // The installer never receives a URI pointing at the partial file.
+        val saved=file(release)
+        if (!part.renameTo(saved)) throw IOException()
+        try { verify(saved,release) } catch (e: Exception) { saved.delete(); throw e }
     }
 
     @Suppress("DEPRECATION")
@@ -148,5 +186,4 @@ internal class UpdateFiles(private val app: Context) {
         ZipFile(apk).use { require(it.getEntry("lib/"+release.abi+"/libxul.so")!=null) }
     }
 
-    class NoSpace : IOException()
 }

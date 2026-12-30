@@ -65,7 +65,12 @@ def package():
                     digest.update(block)
             checksums.append(f"{digest.hexdigest()}  {apk.name}\n")
             print(apk.name, "签名、架构和对齐检查通过")
-        (directory / "SHA256SUMS").write_text("".join(checksums), encoding="ascii")
+        manifest = directory / "SHA256SUMS"
+        manifest.write_text("".join(checksums), encoding="ascii")
+        signature = run("java", ROOT / "tools/SignUpdate.java", key, password, manifest)
+        check(signature.startswith("# Yine-RSA-v1 "), "更新清单签名失败")
+        with manifest.open("a", encoding="ascii") as stream:
+            stream.write(signature)
         directory.rename(output)
     print(f"请将 {output} 下的三个 APK 和 SHA256SUMS 一起上传到 v{version} 正式版。")
 

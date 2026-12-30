@@ -1,0 +1,122 @@
+package org.yine.browser
+
+import java.io.IOException
+import java.net.URI
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.Base64
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.yine.browser.data.*
+
+class UpdateRouteTest {
+    private val release=AppRelease("0.6.2","arm64-v8a","ac".repeat(32))
+
+    @Test fun signedIndexAuthenticatesApkRowsAndIgnoresTheSourceArchive() {
+        val keys=KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val rows=AppRelease.architectures.map { release.sha256+"  "+release.copy(abi=it).filename }
+        val signature=Signature.getInstance("SHA256withRSA").run {
+            initSign(keys.private)
+            update(("Yine Android updates v1\n"+rows.sorted().joinToString("\n",postfix="\n")).toByteArray())
+            SignedIndex.HEADER+Base64.getEncoder().encodeToString(sign())
+        }
+        val text=(rows.reversed()+signature+(release.sha256+"  Yine-0.6.2-source.zip")).joinToString("\r\n")
+        SignedIndex.verify(text,keys.public)
+        assertEquals(release,AppRelease.parse(text,release.abi))
+        for (bad in listOf(text.replaceFirst("ac","bc"),text.replace("0.6.2","0.6.3"),text+"\n"+signature,
+            text.replace(signature,""), text+"\n"+rows.first(),text.substringAfter("\n"))) {
+            assertTrue(runCatching { SignedIndex.verify(bad,keys.public) }.isFailure)
+        }
+    }
+
+    @Test fun staleOrChangedReleasesCannotReplaceAKnownUpdate() {
+        release.checkFreshness("0.6.2",null)
+        release.checkFreshness("0.6.1",release)
+        release.copy(version="0.6.3").checkFreshness("0.6.1",release)
+        assertThrows(IllegalArgumentException::class.java) { release.checkFreshness("0.6.3",null) }
+        assertThrows(IllegalArgumentException::class.java) { release.copy(version="0.6.1").checkFreshness("0.6.1",release) }
+        assertThrows(IllegalArgumentException::class.java) { release.copy(sha256="df".repeat(32)).checkFreshness("0.6.1",release) }
+    }
+
+    @Test fun mirrorsKeepBothTheOuterHostAndTheOriginalResourcePinned() {
+        val relay=UpdateSource.MIRROR
+        val url=AppRelease.MANIFEST
+        val start=relay.address(url)
+        val end=start.resolve("/"+release.manifestUrl)
+        assertEquals(URI(release.manifestUrl),relay.upstream(end,url))
+        val asset="https://release-assets.githubusercontent.com/github-production-release-asset/1514914228/file?x=123"
+        assertEquals(URI(asset),UpdateSource.GITHUB.upstream(URI(asset),release.url))
+        assertEquals(URI(release.url),relay.upstream(relay.address(release.url),release.url))
+        for (bad in listOf(release.url, "https://ghproxy.net.example.com/"+release.url,
+            "http://ghproxy.net/"+release.url, "https://ghproxy.net/"+release.url.replace("Yine/","Other/"),
+            "https://ghproxy.net/"+release.url.replace("0.6.2","0.6.1"),"https://ghproxy.net/"+release.url+"?x",
+            "https://ghproxy.net/"+asset.replace("1514914228","128"))) {
+            assertThrows(IllegalArgumentException::class.java) { relay.upstream(URI(bad),release.url) }
+        }
+    }
+
+    @Test fun fallbackHonorsUserChoiceAndStopsOnCancellationOrFullDisk() {
+        runBlocking {
+            val calls=mutableListOf<UpdateSource>()
+            val selected=UpdateRoute.AUTO.attempt { source ->
+                calls+=source
+                if (source==UpdateSource.GITHUB) throw IOException()
+                if (source==UpdateSource.ACCELERATOR) throw IllegalArgumentException()
+                source
+            }
+            assertEquals(UpdateSource.MIRROR,selected)
+            assertEquals(listOf(UpdateSource.GITHUB,UpdateSource.ACCELERATOR,UpdateSource.MIRROR),calls)
+            assertEquals(selected,UpdateRoute.AUTO.attempt(selected) { it })
+            assertEquals(UpdateSource.ACCELERATOR,UpdateRoute.ACCELERATED.attempt(UpdateSource.GITHUB) { it })
+            assertEquals(UpdateSource.GITHUB,UpdateRoute.DIRECT.attempt(selected) { it })
+            for (route in UpdateRoute.entries) {
+                if (route!=UpdateRoute.ATOMGIT) assertFalse(UpdateSource.ATOMGIT in route.sources)
+                for (error in listOf(CancellationException(),UpdateTransfer.NoSpace())) {
+                    calls.clear()
+                    val failure=runCatching { route.attempt<Unit> { calls+=it; throw error } }.exceptionOrNull()
+                    assertSame(error,failure)
+                    assertEquals(1,calls.size)
+                }
+            }
+            calls.clear()
+            runCatching { UpdateRoute.ATOMGIT.attempt<Unit>(UpdateSource.GITHUB) { calls+=it; throw IOException() } }
+            assertEquals(listOf(UpdateSource.ATOMGIT),calls)
+        }
+    }
+
+    @Test fun atomGitUsesOnlyTheSelectedRepositoryAndTrustedAttachmentNames() {
+        val project=requireNotNull(AtomRepository.parse("https://atomgit.com/demo/Yine/"))
+        assertEquals("demo/Yine",project.path)
+        assertEquals(project.path,AtomRepository.parse("demo/Yine")?.path)
+        assertEquals(project.path,AtomRepository.parse(project.homepage+".git")?.path)
+        val root="https://api.atomgit.com/api/v5/repos/demo/Yine/releases"
+        assertEquals(root+"/latest?type=latest",project.latest)
+        assertEquals(root+"/v0.6.2/attach_files/SHA256SUMS/download",project.manifest("0.6.2"))
+        val url=project.apk(release)
+        assertEquals(root+"/v0.6.2/attach_files/"+release.filename+"/download",url)
+        val cdn="https://file-cdn.gitcode.com/8744960/releases/untagger_ab123/"+release.filename+"?token=abc"
+        AtomRepository.validateHop(url,URI(cdn))
+        assertEquals(URI(url),UpdateSource.ATOMGIT.address(url))
+        for (bad in listOf("", "a", "a/b/c","a/..","http://atomgit.com/a/b","https://atomgit.com.example.org/a/b",
+            "a/b?token=abc","a/b#ref","a%2fb/c","demo@atomgit.com/demo","a/b\\c","a/b/d/../", "https://token@atomgit.com/a/b")) {
+            assertNull(bad,AtomRepository.parse(bad))
+        }
+        for (bad in listOf(cdn.replace("https","http"),cdn.replace("gitcode.com","example.org"),
+            cdn.replace("file-cdn","user@file-cdn"),cdn.replace(release.filename,"other.apk"),release.url,project.latest)) {
+            assertThrows(IllegalArgumentException::class.java) { AtomRepository.validateHop(url,URI(bad)) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { AtomRepository.validateHop(project.latest,URI(cdn)) }
+    }
+
+    @Test fun atomGitMetadataOnlySelectsAnExactStableVersion() {
+        val version=AtomRepository.version("""{"tag_name":"v0.6.2","assets":[{"browser_download_url":"https://example.org"}]}""")
+        assertEquals("0.6.2",version)
+        for (bad in listOf("{}", "bad", """{"tag_name":"0.6.2"}""","""{"tag_name":"v01.0.0"}""",
+            """{"tag_name":"v0.6.2/../file"}""", """{"tag_name":"v0.6.2","draft":true}""",
+            """{"tag_name":"v0.6.2","prerelease":true}""")) {
+            assertThrows(IllegalArgumentException::class.java) { AtomRepository.version(bad) }
+        }
+    }
+}

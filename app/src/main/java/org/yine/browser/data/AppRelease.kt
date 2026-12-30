@@ -14,6 +14,12 @@ internal data class AppRelease(val version: String, val abi: String, val sha256:
     val url get() = "$ROOT/download/v$version/$filename"
     val manifestUrl get() = "$ROOT/download/v$version/SHA256SUMS"
 
+    fun checkFreshness(installed: String, known: AppRelease?) {
+        require(version==installed || newerThan(installed))
+        require(known?.newerThan(version)!=true)
+        require(known?.version!=version || known==this)
+    }
+
     fun newerThan(current: String): Boolean {
         val installed = parts(current) ?: return false
         val update = requireNotNull(parts(version))
@@ -31,6 +37,7 @@ internal data class AppRelease(val version: String, val abi: String, val sha256:
         private val item = Regex("""([a-fA-F0-9]{64}) [ *]Yine-([0-9.]+)-(arm64-v8a|armeabi-v7a|x86_64)\.apk""")
         private val number = Regex("0|[1-9][0-9]{0,6}")
         private fun parts(version: String) = version.split('.').takeIf { it.size==3 && it.all(number::matches) }?.map { it.toInt() }
+        fun validVersion(version: String) = parts(version)!=null
 
         fun parse(text: String, abi: String): AppRelease {
             require(text.length in 1..MAX_LIST && abi in architectures)
@@ -38,7 +45,7 @@ internal data class AppRelease(val version: String, val abi: String, val sha256:
                 val fields = requireNotNull(item.matchEntire(it)).groupValues
                 AppRelease(fields[2],fields[3],fields[1].lowercase(Locale.ROOT))
             }.toList()
-            val selected = releases.single { it.abi==abi }
+            val selected = requireNotNull(releases.singleOrNull { it.abi==abi })
             require(releases.all { it.version==selected.version } && releases.distinctBy { it.abi }.size==releases.size)
             return selected
         }
