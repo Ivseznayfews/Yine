@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Panels(browser: Browser, actions: Actions, panel: Panel) {
+    var selecting by remember(panel) { mutableStateOf(false) }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = { browser.panel = null },
@@ -40,6 +41,7 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
     ) {
         val header = when (panel) {
             Panel.TOOLS -> "工具箱"
+            Panel.UPDATES -> "软件更新"
             Panel.TAB_ACTIONS -> "整理标签"
             Panel.RECENT -> "最近关闭"
             Panel.JOURNEY -> "当前标签的浏览记录"
@@ -59,7 +61,7 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
             Panel.SHIELD -> "广告过滤"
             Panel.ENGINE -> "切换内核"
             Panel.WEB_DOWNLOAD -> "系统下载"
-            Panel.TABS -> "标签页  ·  ${browser.tabs.size}"
+            Panel.TABS -> if (selecting) "整理标签" else "标签页  ·  ${browser.tabs.size}"
             Panel.HISTORY -> "浏览历史"
             Panel.BOOKMARKS -> "我的书签"
             Panel.SETTINGS -> "设置"
@@ -80,14 +82,18 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(header, color = colors.onSurface, fontSize = 21.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(header, color = colors.onSurface, fontSize = 21.sp, fontWeight = FontWeight.Bold,
+                    maxLines=if (panel==Panel.TABS) 1 else 2,overflow=TextOverflow.Ellipsis,modifier = Modifier.weight(1f))
                 if (panel == Panel.HISTORY && browser.library.history.isNotEmpty())
                     TextButton({ browser.panel = Panel.CLEAR_HISTORY }) { Text("清空", color = colors.error) }
                 if (panel == Panel.TABS) {
                     val grid=browser.library.tabGrid
                     Action(if (grid) R.drawable.ic_menu else R.drawable.ic_layout_grid,
                         if (grid) "切换列表视图" else "切换卡片视图",colors.primary,size=20.dp) { browser.library.tabGrid=!grid }
-                    TextButton({ browser.panel = Panel.CLOSE_ALL }) { Text("关闭全部", color = colors.error) }
+                    TextButton({ selecting=!selecting }) { Text(if (selecting) "完成" else "选择") }
+                    if (!selecting) Action(R.drawable.ic_trash_2,"关闭全部",colors.onSurfaceVariant,size=19.dp) {
+                        browser.panel=Panel.CLOSE_ALL
+                    }
                 }
                 if (panel == Panel.RECENT) TextButton({ browser.recent.clear() }) { Text("清空",color=colors.error) }
                 Action(R.drawable.ic_x, "关闭面板", colors.onSurfaceVariant, size = 20.dp) { browser.panel = null }
@@ -100,7 +106,7 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
                     Panel.JOURNEY -> Journey(browser)
                     Panel.SAVED -> SavedArticles(browser)
                     Panel.NOVELS -> NovelLibrary(browser)
-                    Panel.TABS -> TabList(browser)
+                    Panel.TABS -> TabList(browser,selecting) { selecting=false }
                     Panel.DOWNLOADS -> Downloads(browser, actions)
                     else -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -126,6 +132,7 @@ fun Panels(browser: Browser, actions: Actions, panel: Panel) {
                                 Button(browser::confirmWebDownload, Modifier.fillMaxWidth()) { Text("开始下载") }
                             }
                             Panel.SETTINGS -> Settings(browser, actions)
+                            Panel.UPDATES -> Updates(browser)
                             Panel.EDIT_PIN -> PinEditor(browser)
                             Panel.APPEARANCE -> ManagePins(browser)
                             Panel.SITE -> SiteInfo(browser)

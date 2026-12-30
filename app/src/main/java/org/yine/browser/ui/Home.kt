@@ -83,6 +83,11 @@ private fun Hero(browser: Browser, scan: () -> Unit, heroHeight: Dp) {
                         Text("无痕", color = colors.primary, fontSize = 12.sp)
                     }
                 } else {
+                    browser.updates.notice?.let { message ->
+                        Text(message, color=colors.primary, fontWeight=FontWeight.Bold, fontSize=12.sp,
+                            modifier=Modifier.clip(CircleShape).background(colors.surface.copy(alpha=.92f))
+                                .clickable { browser.panel=Panel.UPDATES }.padding(horizontal=11.dp,vertical=8.dp))
+                    }
                     Action(R.drawable.ic_hat_glasses, "新建无痕标签", ink) { browser.newTab(true) }
                 }
                 Action(R.drawable.ic_settings_2, "首页设置", ink) { browser.panel = Panel.SETTINGS }

@@ -43,6 +43,11 @@ class AdGuardTest {
         }
         try {
             waitTitle(tab,"dismissed-scrollable")
+            val feed=server.base+"/feed"
+            rule.runOnUiThread { browser.navigate(feed) }
+            waitTitle(tab,"HVVHVV-recycled")
+            val totals=rule.runOnUiThread { rule.activity.lifecycleScope.async { browser.inspector.report(tab,feed) } }
+            assertEquals(2,runBlocking { totals.await() }.feed)
             rule.runOnUiThread { browser.navigate(url) }
             waitTitle(tab,"blocked-blocked-HVVVVV-done")
             assertEquals(blink,tab.system)

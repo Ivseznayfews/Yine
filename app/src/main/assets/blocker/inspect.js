@@ -15,10 +15,13 @@ function inspectYinePage(request) {
   }
   if (request.action==="report") {
     const hidden = document.querySelectorAll("[data-yine-filter],[data-yine-search-hidden]");
-    let manual=0;
-    for (let i=0;i<Math.min(5000,hidden.length);i++)
-      if (hidden[i].getAttribute("data-yine-filter")==="manual") manual++;
-    return {url,hidden:Math.min(5000,hidden.length),manual};
+    let manual=0, feed=0;
+    for (let i=0;i<Math.min(5000,hidden.length);i++) {
+      const reason=hidden[i].getAttribute("data-yine-filter");
+      if (reason==="manual") manual++;
+      if (reason==="feed") feed++;
+    }
+    return {url,hidden:Math.min(5000,hidden.length),manual,feed};
   }
   const rootStop = "body,html,head,main,header,footer,nav,form,textarea,input,select,option,dialog[open],[role=main],[role=search],[role=navigation],[role=toolbar],[contenteditable=true],#b_results,#results,#content_left,#rso,#chaptercontent,#chapterContent,#chapter-content,#chapter_content,#js_content,#articleContent";
   const form = "form,[contenteditable=true],[role=search],[role=dialog],dialog";

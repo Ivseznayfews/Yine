@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "伊涅 · 本地过滤",
-  "version": "1.5.4",
+  "version": "1.6.1",
   "browser_specific_settings": {
     "gecko": {
       "id": "shield@yine.local"

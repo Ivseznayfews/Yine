@@ -1,6 +1,6 @@
 # 伊涅 Yine
 
-伊涅是一款中文 Android 浏览器，使用 Kotlin 和 Jetpack Compose 开发。0.5.0 是本地签名的预览版，支持 Android 8.0 及以上系统。首页的快捷访问初始为空，添加、修改和删除都由你决定。
+伊涅是一款中文 Android 浏览器，使用 Kotlin 和 Jetpack Compose 开发。0.6.0 是本地签名的预览版，支持 Android 8.0 及以上系统。首页的快捷访问初始为空，添加、修改和删除都由你决定。
 
 <p>
   <img src="docs/screenshots/home.png" width="220" alt="晨湖首页">
@@ -12,35 +12,42 @@
 
 ## 安装
 
-使用同签名的 0.1.0 至 0.4.0 预览版时，可直接安装同架构的 0.5.0 覆盖升级。请保留原应用和本地数据。新版仍使用同一包名和签名证书。
+使用同签名的 0.1.0 至 0.5.0 预览版时，可直接安装同架构的 0.6.0 覆盖升级。请保留原应用和本地数据。新版仍使用同一包名和签名证书。
 
-从 [GitHub Releases](https://github.com/Ivseznayfews/Yine/releases/tag/v0.5.0) 选择对应的安装包。直接在手机打开 APK，或使用 Android Platform Tools 安装。只在自己的设备上确认安装。
+从 [GitHub Releases](https://github.com/Ivseznayfews/Yine/releases/tag/v0.6.0) 选择对应的安装包。直接在手机打开 APK，或使用 Android Platform Tools 安装。只在自己的设备上确认安装。
 
 | 设备 | 文件 |
 | --- | --- |
-| 大多数 Android 手机 | `Yine-0.5.0-arm64-v8a.apk` |
-| 使用 32 位 ARM 系统的旧手机 | `Yine-0.5.0-armeabi-v7a.apk` |
-| x86_64 模拟器 | `Yine-0.5.0-x86_64.apk` |
+| 大多数 Android 手机 | `Yine-0.6.0-arm64-v8a.apk` |
+| 使用 32 位 ARM 系统的旧手机 | `Yine-0.6.0-armeabi-v7a.apk` |
+| x86_64 模拟器 | `Yine-0.6.0-x86_64.apk` |
 
 在安装包所在目录执行以下命令，先查看设备支持的首选架构，再选择对应文件。
 
 ```sh
 adb shell getprop ro.product.cpu.abi
-adb install -r Yine-0.5.0-arm64-v8a.apk
+adb install -r Yine-0.6.0-arm64-v8a.apk
 ```
 
 预览版包名为 `org.yine.browser`，签名证书 SHA-256 为 `91fb6d6411e4b5214d96598c7fc8358f0e445298ee08f752050006b70fa7da7e`。覆盖更新须使用相同的签名。自行开发可先安装包名带 `.debug` 的调试版，两份数据互相独立。**卸载、清除应用数据或系统密钥失效可能导致密码库永久丢失。** 请先使用测试账号。
+
+## 自动更新
+
+第一次升级到 0.6.0 请手动覆盖安装。从本版开始，打开「设置 → 软件更新」可查看新版本、检查进度和安装更新。默认定期读取本仓库公开的版本清单，在不计流量的 Wi-Fi 下自动下载。安装前会核对文件完整性、包名、签名、版本和架构，再由 Android 请求确认。可关闭自动下载或自动检查。
+
+[查看更新与 GitHub 发布步骤](docs/UPDATES.md) · [查看自动下载实测截图](docs/screenshots/update.png)
 
 ## 标签预览与广告过滤
 
 <p>
   <img src="docs/screenshots/tabs.png" width="220" alt="多列标签预览">
-  <img src="docs/screenshots/filters.png" width="220" alt="当前网页的广告过滤">
+  <img src="docs/screenshots/tab-selection.png" width="220" alt="选择重复页与批量整理标签">
   <img src="docs/screenshots/picker.png" width="220" alt="点选网页元素">
 </p>
 
 - 点底部标签按钮，按网页缩略图找回打开的页面。点卡片切换，长按可整理标签，右上角可切回列表。普通网页预览只留在内存中，重启后重新访问才生成。可在「浏览偏好」关闭「网页缩略预览」。图中的页面为本地测试页。
-- 「广告过滤」默认开启加强拦截，处理可识别的下载条、红包浮窗、章节广告、广告跳转和反复出现的推广。若图片或播放器加载异常，可在「明细」对本站单独放行所需资源域名，或将「本网站」调为「标准」。
+- 点「选择」可多选标签、批量分组、固定和关闭。全选只作用于筛选后可见的标签。「选重复页」按完整网址、分组、内核、桌面模式和脚本设置匹配，保留当前页和固定页，确认后再关闭。普通标签开启历史记录时，在卡片或列表直接关闭后可在面板内撤销，限 8 秒。撤销不恢复表单或滚动位置。
+- 「广告过滤」默认开启加强拦截，处理可识别的信息流推广、下载条、红包浮窗、章节广告、广告跳转和反复出现的推广。若图片或播放器加载异常，可在[拦截明细](docs/screenshots/block-log.png)对本站单独放行所需资源域名，或将「本网站」调为「标准」。
 - 在普通网页打开「广告过滤 → 点选屏蔽」，点广告后检查高亮范围，再确认屏蔽。可立即撤销或在「已屏蔽」里移除。原生搜索需先切到「原网页」。
 - 「自定义过滤」支持导入、导出纯文本，接受域名、路径、按站点放行和有限的元素选择器，例如 `||ads.example.org^`、`@@||cdn.example.org^$domain=example.net`、`example.net##.promo-box`。不执行第三方脚本。
 

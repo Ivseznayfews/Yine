@@ -43,7 +43,7 @@ import org.yine.browser.data.TabOptions
 import org.yine.browser.data.BookmarkFiles
 
 enum class Panel {
-    PICK_ELEMENT, BLOCK_LOG, ELEMENT_RULES,
+    UPDATES, PICK_ELEMENT, BLOCK_LOG, ELEMENT_RULES,
     NOVEL, NOVELS,
     EDIT_BOOKMARK, IMPORT_BOOKMARKS, TAB_ACTIONS, RECENT, JOURNEY, READER, SAVED, PRIVACY,
     TRANSLATE, CUSTOM_FILTERS, EXTERNAL, PAGE_TOOLS, SHORTCUT, PREFERENCES,
@@ -137,6 +137,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
         private set
     val shield = Shield.get(app)
     val inspector = AdInspector(this)
+    val updates=UpdateCenter.get(app)
     var download by mutableStateOf<WebDownload?>(null)
     private val rules = viewModelScope.async(Dispatchers.Default, start = CoroutineStart.LAZY) { LocalRules.read(app) }
     val tabs = mutableStateListOf<Tab>()
@@ -248,6 +249,7 @@ class Browser(app: Application) : AndroidViewModel(app) {
 
     fun updateForeground(visible: Boolean) {
         foreground = visible
+        if (visible && !tab.privateMode) updates.onForeground()
         if (!visible && tab.deviceAccess) releaseDevices(tab)
         if (visible && !tab.home && !tab.hasEngine) restoreSelected()
         tab.session?.takeIf { it.isOpen }?.setActive(visible && !tab.home)
@@ -585,11 +587,59 @@ class Browser(app: Application) : AndroidViewModel(app) {
     }
 
     private fun rememberClosed(t: Tab) {
-        if (!t.privateMode && library.saveHistory && Address.external(t.url) != null) {
+        if (!t.privateMode && !t.home && library.saveHistory && Address.external(t.url) != null) {
             recent.removeAll { it.link.url == t.url }
             recent.add(0,Closed(t.page, t.options()))
             if (recent.size > 12) recent.removeAt(recent.lastIndex)
         }
+    }
+
+    /** One operation, so closing ten cards never navigates through nine background pages. */
+    internal fun closeCards(selected: Set<Tab>): ClosedCards? {
+        if (panel!=Panel.TABS) return null
+        val remove = selectedTabs(selected).filterNot { it.pinned }.toSet()
+        if (remove.isEmpty()) return null
+        val activeIndex = tabs.indexOf(tab)
+        val restore = if (library.saveHistory && !remove.first().privateMode) tabs.mapIndexedNotNull { index, t ->
+            if (t !in remove) return@mapIndexedNotNull null
+            val link = if (t.home || Address.external(t.url)==null) Link("","") else t.page
+            RemovedCard(index,link,t.options(),t.scripts,t===tab)
+        } else emptyList()
+        val successor = tabs.filter { it !in remove && it.privateMode==tab.privateMode }
+            .minByOrNull { kotlin.math.abs(tabs.indexOf(it)-activeIndex) }
+        remove.forEach { rememberClosed(it); dispose(it) }
+        tabs.removeAll(remove)
+        var placeholder: String? = null
+        if (tab in remove) {
+            val next = successor ?: if (tab.privateMode && tabs.isNotEmpty()) tabs.last()
+            else Tab().apply {
+                system=library.defaultBlink
+                placeholder=cardId
+                tabs.add(this)
+            }
+            select(next)
+            panel=Panel.TABS
+        }
+        persist()
+        return if (restore.isEmpty()) null else ClosedCards(restore,tabs.map { it.cardId },placeholder)
+    }
+
+    internal fun undoCloseCards(removed: ClosedCards) {
+        if (panel!=Panel.TABS || !foreground || !library.saveHistory ||
+            tabs.map { it.cardId }!=removed.remaining) return
+        val blank = tabs.firstOrNull { it.cardId==removed.placeholder }
+        if (blank!=null && (!blank.home || blank.hasEngine)) return
+        if (tabs.size + removed.items.size - (if (blank==null) 0 else 1) > LibraryFormat.MAX_TABS) return
+        if (blank!=null) { dispose(blank); tabs.remove(blank) }
+        var active: Tab? = null
+        for (card in removed.items) {
+            val restored = Tab(initial=card.page).apply { restore(card.options); scripts=card.scripts }
+            tabs.add(card.index.coerceIn(0,tabs.size),restored)
+            recent.removeAll { it.link.url==card.page.url }
+            if (card.active) active=restored
+        }
+        if (active!=null) { select(active); panel=Panel.TABS }
+        persist()
     }
 
     fun closeOthers(keep: Tab, groupOnly: Boolean) {
@@ -724,6 +774,8 @@ class Browser(app: Application) : AndroidViewModel(app) {
 
     fun back() {
         when {
+            panel==Panel.UPDATES -> panel=Panel.SETTINGS
+            panel==Panel.TAB_ACTIONS || panel==Panel.RECENT || panel==Panel.CLOSE_ALL -> panel=Panel.TABS
             panel in setOf(Panel.BLOCK_LOG, Panel.ELEMENT_RULES, Panel.CUSTOM_FILTERS) -> panel=Panel.SHIELD
             panel == Panel.NOVEL && novel.openFromShelf -> panel = Panel.NOVELS
             panel == Panel.READER && reader.saved != null -> panel = Panel.SAVED

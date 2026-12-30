@@ -47,6 +47,31 @@ internal class LocalPage : Closeable {
             "/blue","/gold","/login" -> """<html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
               <title>本地 $path</title><body style="background:${if (path=="/blue") "#2255dd" else "#ffaa22"};height:200vh">
               <h1>演示 $path</h1>${if (path=="/login") "<input type=password>" else ""}</body></html>"""
+            "/feed" -> """<!doctype html><html lang="zh"><meta charset="utf-8">
+                <meta name="viewport" content="width=device-width,initial-scale=1">
+                <main role="feed">
+                  <article id="split"><h3><a href="/shop">新客礼包</a></h3><span><b>广</b>&#8203;<b>告</b></span></article>
+                  <article id="normal"><h3><a href="/news"><span>广告</span></a></h3><p><span>赞助内容</span>的历史</p></article>
+                  <div id="moving" class="feed-item"><a href="/game">游戏</a><small>Sponsored</small></div>
+                  <div id="late" class="feed-item"><a href="/promo">活动</a><span id="badge"></span></div>
+                  <div id="controls" data-sponsored="true"><input placeholder="搜索"><a href="/login">登录</a></div>
+                  <article id="long"><h3><a href="/article">读报</a></h3>
+                    <div itemprop="articleBody"><small>推广</small>关注广告行业</div></article>
+                </main>
+                <script>
+                  const el=id=>document.getElementById(id);
+                  const state=id=>getComputedStyle(el(id)).display==='none'?'H':'V';
+                  let recycled=false;
+                  setInterval(()=>{
+                    if (!recycled && state('moving')==='H') {
+                      el('moving').querySelector('small').textContent='今日新闻';
+                      el('badge').setAttribute('data-ad-label','商业推广');
+                      recycled=true;
+                    }
+                    document.title=['split','normal','moving','late','controls','long'].map(state).join('')+
+                      (recycled?'-recycled':'-initial');
+                  },140);
+                </script></html>"""
             "/overlay" -> """<!doctype html><html lang="zh"><meta charset="utf-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1">
                 <style>html,body{height:100%;overflow:hidden} article{min-height:230vh}

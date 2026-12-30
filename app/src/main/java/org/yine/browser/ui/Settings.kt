@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.yine.browser.R
+import org.yine.browser.BuildConfig
 import org.yine.browser.data.Scheme
 import org.yine.browser.data.SearchEngine
 import org.yine.browser.engine.Browser
@@ -97,7 +98,10 @@ fun Settings(browser: Browser, actions: Actions) {
         }
         Setting(R.drawable.ic_trash_2, "清除浏览数据", warning = true) { browser.panel = Panel.CLEAR_DATA }
     }
-    Group { Setting(R.drawable.ic_info, "关于伊涅", "0.5.0  ·  Gecko 和 Blink") { browser.panel = Panel.ABOUT } }
+    Group {
+        Setting(R.drawable.ic_download,"软件更新",browser.updates.notice ?: "自动检查与下载") { browser.panel=Panel.UPDATES }
+        Setting(R.drawable.ic_info,"关于伊涅","${BuildConfig.VERSION_NAME}  ·  Gecko 和 Blink") { browser.panel=Panel.ABOUT }
+    }
 }
 
 @Composable
@@ -108,9 +112,12 @@ fun About(actions: Actions) {
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Brand(62.dp)
             Text("伊涅", color = colors.onSurface, fontWeight = FontWeight.Bold, fontSize = 22.sp)
-            Text("Yine  0.5.0  ·  GeckoView 162", color = colors.onSurfaceVariant, fontSize = 13.sp)
+            Text("Yine  ${BuildConfig.VERSION_NAME}  ·  GeckoView 162", color = colors.onSurfaceVariant, fontSize = 13.sp)
         }
         Group {
+            Setting(R.drawable.ic_download,"软件更新",actions.browser.updates.notice ?: "检查新版本") {
+                actions.browser.panel=Panel.UPDATES
+            }
             Setting(R.drawable.ic_file_text, "开源许可", "Apache License 2.0") { license = "apache" }
             Setting(R.drawable.ic_globe, "GeckoView 许可", "Mozilla Public License 2.0") { license = "mpl" }
             Setting(R.drawable.ic_external_link, "GeckoView 对应源码") {

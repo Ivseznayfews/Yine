@@ -143,7 +143,7 @@ fun FilterSettings(browser: Browser) {
             shield.setGlobal(it)
             browser.filtersChanged()
         }
-        if (shield.enabled) ToggleSetting(R.drawable.ic_wand_sparkles,"加强拦截","清理悬浮推广、诱导下载与应用唤起条，拦截已知的广告跳转",shield.enhanced) {
+        if (shield.enabled) ToggleSetting(R.drawable.ic_wand_sparkles,"加强拦截","清理信息流推广、悬浮广告和应用唤起条，拦截已知的广告跳转",shield.enhanced) {
             shield.setDefaultEnhanced(it)
             browser.filtersChanged()
         }
@@ -200,7 +200,7 @@ fun BlockLog(browser: Browser) {
         Group {
             Column(Modifier.fillMaxWidth().padding(17.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("拦截 ${data.total} 次请求   ·   阻止 ${data.redirects} 次跳转",fontWeight=FontWeight.Bold)
-                Text(if (data.measured) "动态隐藏 ${data.hidden} 处，其中点选规则命中 ${data.manual} 处。静态样式隐藏的广告位不计入。"
+                Text(if (data.measured) "动态隐藏 ${data.hidden} 处，其中信息流推广 ${data.feed} 处，点选规则命中 ${data.manual} 处。静态样式隐藏的广告位不计入。"
                     else "暂时无法读取完整统计，可在页面加载后刷新。",color=colors.onSurfaceVariant,fontSize=13.sp,lineHeight=20.sp)
             }
         }

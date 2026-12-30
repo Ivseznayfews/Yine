@@ -18,9 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.yine.browser.R
 import org.yine.browser.data.*
-import org.yine.browser.engine.Browser
-import org.yine.browser.engine.Panel
-import org.yine.browser.engine.Tab
+import org.yine.browser.engine.*
 
 @Composable
 fun FilterInput(text: String, hint: String, change: (String) -> Unit) {
@@ -46,7 +44,7 @@ fun <T> FilterRibbon(items: List<T>, selected: T, label: (T) -> String, change: 
 }
 
 @Composable
-fun TabList(browser: Browser) {
+fun TabList(browser: Browser, selecting: Boolean, finish: () -> Unit) {
     val tabs = browser.tabs
     var query by remember { mutableStateOf("") }
     var privateOnly by remember { mutableStateOf(browser.tab.privateMode) }
@@ -58,7 +56,20 @@ fun TabList(browser: Browser) {
         (group == null || it.group == group) &&
             (query.isBlank() || it.url.contains(query,true) || it.title.contains(query,true) || it.group.contains(query,true))
     }
-    val list = rememberLazyListState(shown.indexOf(browser.tab).coerceAtLeast(0))
+    var chosen by remember(selecting,privateOnly,group,query) { mutableStateOf(emptySet<Tab>()) }
+    val selected = chosen.intersect(shown.toSet())
+    val choices = selected.takeIf { selecting }
+    var undo by remember(privateOnly) { mutableStateOf<ClosedCards?>(null) }
+    LaunchedEffect(undo,selecting,browser.foreground,browser.library.saveHistory) {
+        if (selecting || !browser.foreground || !browser.library.saveHistory) undo=null
+        else if (undo!=null) { kotlinx.coroutines.delay(8000); undo=null }
+    }
+    fun toggle(tab: Tab) { chosen=if (tab in chosen) chosen-tab else chosen+tab }
+    fun close(targets: Set<Tab>) {
+        undo=browser.closeCards(targets)
+        finish()
+    }
+    val list = key(privateOnly,group,query) { rememberLazyListState(shown.indexOf(browser.tab).coerceAtLeast(0)) }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
@@ -66,8 +77,11 @@ fun TabList(browser: Browser) {
                     (if (p) "无痕 " else "普通 ") + tabs.count { it.privateMode == p }
                 }) { privateOnly = it; group = null; query = "" }
             }
-            if (privateOnly && area.isNotEmpty()) TextButton({ browser.closePrivateTabs() }) { Text("关闭无痕",color=colors.error) }
-            if (!privateOnly && browser.recent.isNotEmpty()) TextButton({ browser.panel=Panel.RECENT }) {
+            if (selecting) TextButton({ chosen=if (selected.size==shown.size) emptySet() else shown.toSet() },enabled=shown.isNotEmpty()) {
+                Text(if (selected.isNotEmpty() && selected.size==shown.size) "取消全选" else "全选")
+            }
+            else if (privateOnly && area.isNotEmpty()) TextButton({ browser.closePrivateTabs() }) { Text("关闭无痕",color=colors.error) }
+            else if (!privateOnly && browser.recent.isNotEmpty()) TextButton({ browser.panel=Panel.RECENT }) {
                 Glyph(R.drawable.ic_undo,size=16.dp,tint=colors.primary)
                 Text("  最近关闭")
             }
@@ -76,15 +90,20 @@ fun TabList(browser: Browser) {
         if (groups.isNotEmpty()) FilterRibbon(listOf<String?>(null)+groups, group, { it ?: "全部分组" }) { group = it }
         if (shown.isEmpty()) EmptyState(if (privateOnly) R.drawable.ic_hat_glasses else R.drawable.ic_square_stack,
             if (query.isNotBlank()) "没有匹配的标签" else "还没有打开标签", "可从下方新建标签")
-        if (browser.library.tabGrid) key(privateOnly,group,query) { TabGrid(browser,shown) }
+        if (browser.library.tabGrid) key(privateOnly,group,query) {
+            TabGrid(browser,shown,choices,::toggle) { close(setOf(it)) }
+        }
         else LazyColumn(Modifier.weight(1f, fill = false), state = list, verticalArrangement = Arrangement.spacedBy(9.dp)) {
             items(shown,key={it.cardId}) { tab ->
                 val current = tab === browser.tab
                 val accent = toolTints()[Math.floorMod(tab.group.hashCode(),4)]
                 fun menu() { browser.tabTarget = tab; browser.panel = Panel.TAB_ACTIONS }
+                val highlight = if (selecting) tab in selected else current
+                val interaction = if (selecting) Modifier.tabChoice(highlight) { toggle(tab) }
+                    else Modifier.combinedClickable(onClick={browser.select(tab)},onLongClick=::menu,onLongClickLabel="整理标签")
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                    .background(if (current) colors.primaryContainer else colors.surface)
-                    .combinedClickable(onClick = { browser.select(tab) },onLongClick = ::menu,onLongClickLabel = "整理标签")
+                    .background(if (highlight) colors.primaryContainer else colors.surface)
+                    .then(interaction)
                     .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 3.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     when {
@@ -106,14 +125,24 @@ fun TabList(browser: Browser) {
                         }
                     }
                     if (current) Glyph(R.drawable.ic_check, "当前标签", 17.dp, colors.primary)
-                    Action(R.drawable.ic_menu_dots,"整理标签",colors.onSurfaceVariant,size=18.dp,onClick=::menu)
-                    if (!tab.pinned) Action(R.drawable.ic_x,"关闭标签",colors.onSurfaceVariant,size=18.dp) {
-                        browser.close(tab)
+                    if (selecting) ChoiceMark(highlight,Modifier.padding(horizontal=12.dp))
+                    else {
+                        Action(R.drawable.ic_menu_dots,"整理标签",colors.onSurfaceVariant,size=18.dp,onClick=::menu)
+                        if (!tab.pinned) Action(R.drawable.ic_x,"关闭标签",colors.onSurfaceVariant,size=18.dp) {
+                            close(setOf(tab))
+                        }
                     }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (selecting) {
+            TabBatchBar(browser,shown,selected,groups,{ chosen=it },::close,finish)
+        } else if (undo!=null) {
+            undo?.let { batch -> UndoBar(batch.items.size) {
+                browser.undoCloseCards(batch)
+                undo=null
+            } }
+        } else Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton({ browser.newTab(true) }, Modifier.weight(1f).height(48.dp)) {
                 Glyph(R.drawable.ic_hat_glasses, size = 19.dp, tint = colors.onPrimaryContainer)
                 Spacer(Modifier.width(7.dp)); Text("无痕标签")

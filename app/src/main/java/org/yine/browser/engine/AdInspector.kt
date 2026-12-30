@@ -9,7 +9,7 @@ import org.yine.browser.data.AdFilters
 data class AdHit(val host: String, val count: Int, val personal: Int)
 data class AdReport(
     val total: Int = 0, val rows: List<AdHit> = emptyList(), val hidden: Int = 0, val manual: Int = 0,
-    val redirects: Int = 0, val measured: Boolean = false
+    val redirects: Int = 0, val measured: Boolean = false, val feed: Int = 0
 )
 
 /** Page-scoped counters, never serialised to disk. Store neither URLs nor headers. */
@@ -80,8 +80,9 @@ class AdInspector(private val browser: Browser) {
         val json=query(owner,target,JSONObject().put("action","report")) ?: return local
         val totalHidden=json.optInt("hidden").coerceIn(0,5000)
         val manual=json.optInt("manual").coerceIn(0,totalHidden)
+        val feed=json.optInt("feed").coerceIn(0,totalHidden-manual)
         val network=json.optJSONObject("network")?.takeIf { !owner.system }
-        if (network==null) return local.copy(hidden=totalHidden,manual=manual,measured=owner.system)
+        if (network==null) return local.copy(hidden=totalHidden,manual=manual,measured=owner.system,feed=feed)
         val rows=network.optJSONArray("rows")
         val results=if (rows==null) emptyList() else (0 until minOf(rows.length(),40)).mapNotNull { i ->
             val row=rows.optJSONObject(i) ?: return@mapNotNull null
@@ -89,7 +90,7 @@ class AdInspector(private val browser: Browser) {
             val count=row.optInt("count").coerceIn(0,1_000_000)
             AdHit(host,count,row.optInt("personal").coerceIn(0,count))
         }.distinctBy { it.host }.sortedByDescending { it.count }
-        return AdReport(network.optInt("total").coerceIn(0,1_000_000),results,totalHidden,manual,local.redirects,true)
+        return AdReport(network.optInt("total").coerceIn(0,1_000_000),results,totalHidden,manual,local.redirects,true,feed)
     }
 
     suspend fun previewAllowed(owner: Tab, target: String): Boolean =

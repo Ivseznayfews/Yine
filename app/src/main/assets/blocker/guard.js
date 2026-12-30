@@ -31,6 +31,37 @@ function installYineGuard(options) {
   const appLinks = "a[href^='intent:'],a[href^='market:'],a[href^='baiduboxapp:'],a[href^='microsoftbing:'],a[href^='zhihu:'],a[href^='sinaweibo:'],a[href*='.apk' i],a[href*='apps.apple.com/'],a[href*='play.google.com/store/apps/'],[data-invoke-sflink]";
   const close = "[aria-label*='关闭'],[aria-label*='close' i],[class*='close' i],[id*='close' i],[class*='dismiss' i],[title='关闭'],[data-dismiss]";
   const roots = new Set([document]);
+  const promoted = "[data-sponsored=true i],[data-promoted=true i],[data-ad-type='feed'],[data-type='ad'],[data-type='advertisement'],[data-testid='ad-card'],[data-testid='promoted-post'],.feed-ad,.sponsored-card,.ad-card";
+  const rowSelector = "article,[role=article],[role=listitem],.feed-item,.feed-card,.news-item,.recommend-item,.video-card,.post-card,[data-feed-item],.feed>li,[role=feed]>div";
+  const feedSelectors = promoted+","+rowSelector;
+  const paidLabel = /^(?:广告|廣告|广告推广|商业推广|品牌推广|推广|推廣|赞助内容|贊助內容|赞助商(?:广告|提供)|sponsored(?:content|post|links?)?|advertisement|promoted(?:post)?)[·•]?$/i;
+  const feedLabels = "small,span,em,i,label,[aria-label],[data-ad-label],[class*='badge' i],[class*='sponsor' i],[class*='ad-label' i]";
+  function sponsoredCard(node) {
+    if (!node.matches(feedSelectors) || node.closest("nav,header,footer,form,dialog,[role=dialog],#b_results,#results,#content_left,#rso") ||
+        node.querySelector("article,[role=article],[role=feed],main,form,.article-body,[itemprop=articleBody],.chapter-content")) return false;
+    const content=node.textContent || "";
+    if (content.length>950 || protectedText.test(compact(content)) || isProtected(node)) return false;
+    if (node.matches(promoted)) return true;
+    // A badge belongs to a short linked card. Body text, titles and standalone topic mentions are not badges.
+    if (!node.querySelector("a[href],[role=link]") || node.querySelectorAll("h1,h2,h3,h4").length>1 ||
+        node.querySelectorAll("a[href]").length>6) return false;
+    if (paidLabel.test(compact(node.getAttribute("data-ad-label")))) return true;
+    const marks=node.querySelectorAll(feedLabels);
+    for (let i=0;i<Math.min(marks.length,38);i++) {
+      const mark=marks[i];
+      if (mark.closest("p,h1,h2,h3,h4,h5,h6,blockquote,code,figcaption,button,.title,.summary,.excerpt,.description,.abstract,.snippet") ||
+          mark.querySelector("a,img,button")) continue;
+      const explicit=mark.getAttribute("data-ad-label") || mark.getAttribute("aria-label");
+      if (paidLabel.test(compact(explicit))) return true;
+      const raw=mark.textContent || "";
+      if (raw.length>60 || !paidLabel.test(compact(raw))) continue;
+      if (mark.closest("a") && !mark.matches("small,[class*='badge' i],[class*='ad-label' i]") &&
+          !node.querySelector("h2,h3,h4,img,picture")) continue;
+      if (mark.matches("small,em,[class*='badge' i],[class*='label' i],[class*='sponsor' i]") ||
+          node.querySelector("h2,h3,h4,img,picture")) return true;
+    }
+    return false;
+  }
   const compact = value => String(value || "").replace(/[\s\u200b-\u200f\u202a-\u202e\u2060\ufeff]+/g,"").slice(0,490);
   const identity = node => [node.id,node.getAttribute("class"),node.getAttribute("data-type"),node.getAttribute("data-module")].join(" ").slice(0,350);
   const isProtected = node => !node || !node.isConnected || node.matches(prohibited) ||
@@ -88,6 +119,7 @@ function installYineGuard(options) {
     if (!node || node.nodeType !== 1 || node.hasAttribute(attr) || node.matches(prohibited) ||
         node.matches("script,link,style,meta,noscript,br,svg,path,source")) return;
     const id = identity(node);
+    if (sponsoredCard(node)) { hide(node,"feed"); return; }
     const slot = node.matches(strictSlots);
     const css = getComputedStyle(node);
     const fixed = css.position==="fixed" || css.position==="sticky";
@@ -164,7 +196,7 @@ function installYineGuard(options) {
     for (const item of pending) {
       if (!item.isConnected) continue;
       const old=muted.get(item);
-      if (old && old.reason!=="manual" && isProtected(item)) {
+      if (old && old.reason!=="manual" && (isProtected(item) || (old.reason==="feed" && !sponsoredCard(item)))) {
         item.style.setProperty("display",old.display,old.priority);
         item.removeAttribute(attr);
         muted.delete(item);
@@ -190,7 +222,7 @@ function installYineGuard(options) {
       if (--budget<0) break;
       if (root.nodeType===1 && root.isConnected) examine(root,seen);
       if (!root.querySelectorAll || !root.isConnected) continue;
-      const found = root.querySelectorAll(candidates);
+      const found = root.querySelectorAll(candidates+","+feedSelectors);
       for (let i=0;i<found.length && --budget>=0;i++) examine(found[i],seen);
     }
     // Include stylesheet-positioned ads and open shadow DOM without walking the whole page.
@@ -213,6 +245,12 @@ function installYineGuard(options) {
     let changed=false;
     for (const r of records) {
       const target = r.target;
+      // Virtualized lists often reuse the same node for an ordinary story after an ad.
+      const card=(target.nodeType===1 ? target : target.parentElement)?.closest("[data-yine-filter=feed]");
+      if (card && muted.has(card) && pending.size<100 && r.attributeName!==attr && r.attributeName!=="style") {
+        pending.add(card);
+        schedule();
+      }
       if (target.nodeType===1 && (muted.has(target) || target.getAttribute(attr)==="manual")) {
         if (r.type==="childList" || !target.hasAttribute(attr) || target.style.display!=="none" ||
             target.style.getPropertyPriority("display")!=="important") {
@@ -236,7 +274,8 @@ function installYineGuard(options) {
   });
   function watch(root) {
     observer.observe(root,{subtree:true,childList:true,attributes:true,characterData:true,
-      attributeFilter:["style","class","id","href","aria-label","data-ad-slot","data-ad-client","data-ad-type","hidden",attr]});
+      attributeFilter:["style","class","id","href","aria-label","data-ad-slot","data-ad-client","data-ad-type",
+        "data-type","data-ad-label","data-sponsored","data-promoted","data-testid","hidden",attr]});
   }
   if (!strong && !user.length) return;
   watch(document);
