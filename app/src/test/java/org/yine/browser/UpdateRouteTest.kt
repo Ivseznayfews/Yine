@@ -62,16 +62,16 @@ class UpdateRouteTest {
             val calls=mutableListOf<UpdateSource>()
             val selected=UpdateRoute.AUTO.attempt { source ->
                 calls+=source
-                if (source==UpdateSource.ATOMGIT) throw IOException()
+                if (source.isAtomGit) throw IOException()
                 source
             }
             assertEquals(UpdateSource.GITHUB,selected)
-            assertEquals(listOf(UpdateSource.ATOMGIT,UpdateSource.GITHUB),calls)
+            assertEquals(listOf(UpdateSource.ATOMGIT,UpdateSource.ATOMGIT_API,UpdateSource.GITHUB),calls)
             assertEquals(selected,UpdateRoute.AUTO.attempt(selected) { it })
             assertEquals(UpdateSource.ACCELERATOR,UpdateRoute.ACCELERATED.attempt(UpdateSource.GITHUB) { it })
             assertEquals(UpdateSource.GITHUB,UpdateRoute.DIRECT.attempt(selected) { it })
             for (route in UpdateRoute.entries) {
-                if (route==UpdateRoute.DIRECT || route==UpdateRoute.ACCELERATED) assertFalse(UpdateSource.ATOMGIT in route.sources)
+                if (route==UpdateRoute.DIRECT || route==UpdateRoute.ACCELERATED) assertFalse(route.sources.any { it.isAtomGit })
                 for (error in listOf(CancellationException(),UpdateTransfer.NoSpace())) {
                     calls.clear()
                     val failure=runCatching { route.attempt<Unit> { calls+=it; throw error } }.exceptionOrNull()
@@ -81,7 +81,7 @@ class UpdateRouteTest {
             }
             calls.clear()
             runCatching { UpdateRoute.ATOMGIT.attempt<Unit>(UpdateSource.GITHUB) { calls+=it; throw IOException() } }
-            assertEquals(listOf(UpdateSource.ATOMGIT),calls)
+            assertEquals(listOf(UpdateSource.ATOMGIT,UpdateSource.ATOMGIT_API),calls)
         }
     }
 
@@ -99,9 +99,50 @@ class UpdateRouteTest {
             assertEquals(UpdateSource.ATOMGIT,UpdateRoute.AUTO.attempt { it })
             assertEquals(UpdateSource.ATOMGIT,UpdateRoute.ATOMGIT.attempt(UpdateSource.GITHUB) { it })
             assertEquals(UpdateSource.GITHUB,UpdateRoute.AUTO.attempt {
-                if (it==UpdateSource.ATOMGIT) throw IllegalArgumentException()
+                if (it.isAtomGit) throw IllegalArgumentException()
                 it
             })
+        }
+    }
+
+    @Test fun publicReleaseLinksCanUpdateWithoutAnyApiOrGitHubCalls() {
+        val repo=AtomRepository.official
+        val base="https://atomgit.com/Ivseznayfews/Yine/releases/download/"
+        assertEquals(base+"latest/SHA256SUMS",repo.directManifest)
+        val cdn="https://file-cdn.gitcode.com/11723857/releases/untagger_12/"
+        AtomRepository.validateHop(repo.directManifest,URI(cdn+"SHA256SUMS"))
+        for (abi in AppRelease.architectures) {
+            val apk=release.copy(abi=abi)
+            val url=repo.directApk(apk)
+            assertEquals(base+"v0.6.2/"+apk.filename,url)
+            assertEquals(URI(url),UpdateSource.ATOMGIT.address(url))
+            AtomRepository.validateHop(url,URI(cdn+apk.filename+"?signature=example"))
+            for (bad in listOf(url.replace("atomgit.com","atomgit.com.example"),url.replace("https:","http:"),
+                url.replace("v0.6.2","v0.6.1"),url.replace("v0.6.2","latest"),url+"?foo",url+"#f",
+                url.replace("Yine/","../"),url.replace("atomgit.com","user@atomgit.com"))) {
+                assertThrows(IllegalArgumentException::class.java) { UpdateSource.ATOMGIT.address(bad) }
+            }
+            for (bad in listOf(cdn+"SHA256SUMS",cdn+apk.filename+".html",url.replace("Yine/","Other/"),
+                cdn.replace("file-cdn","another")+apk.filename,cdn.replace("https","http")+apk.filename)) {
+                assertThrows(IllegalArgumentException::class.java) { AtomRepository.validateHop(url,URI(bad)) }
+            }
+        }
+    }
+
+    @Test fun bothDomesticModesUseThePublicLinkBeforeTheApi() {
+        runBlocking {
+            for (route in listOf(UpdateRoute.AUTO,UpdateRoute.ATOMGIT)) {
+                val calls=mutableListOf<UpdateSource>()
+                assertEquals(UpdateSource.ATOMGIT,route.attempt { calls+=it; it })
+                assertEquals(listOf(UpdateSource.ATOMGIT),calls)
+                calls.clear()
+                assertEquals(UpdateSource.ATOMGIT_API,route.attempt {
+                    calls+=it
+                    if (it==UpdateSource.ATOMGIT) throw IOException("public link unavailable")
+                    it
+                })
+                assertEquals(listOf(UpdateSource.ATOMGIT,UpdateSource.ATOMGIT_API),calls)
+            }
         }
     }
 

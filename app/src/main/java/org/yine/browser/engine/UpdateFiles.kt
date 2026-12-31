@@ -107,13 +107,17 @@ internal class UpdateFiles(private val app: Context) {
 
     suspend fun latest(source: UpdateSource, repository: AtomRepository?): AppRelease {
         val abi=installedAbi()
-        val atom=if (source==UpdateSource.ATOMGIT) requireNotNull(repository) else null
-        val version=atom?.let {
-            request(it.latest,null,source,metadata=true) { input,length,_,_ ->
+        val atom=if (source.isAtomGit) requireNotNull(repository) else null
+        val version=if (source==UpdateSource.ATOMGIT_API) {
+            request(requireNotNull(atom).latest,null,source,metadata=true) { input,length,_,_ ->
                 AtomRepository.version(readText(input,length,AtomRepository.MAX_METADATA))
             }
+        } else null
+        val manifest=when {
+            atom==null -> AppRelease.MANIFEST
+            version==null -> atom.directManifest
+            else -> atom.manifest(version)
         }
-        val manifest=if (atom!=null) atom.manifest(requireNotNull(version)) else AppRelease.MANIFEST
         return request(manifest,null,source,metadata=true) { input,length,tagged,_ ->
             val text=readText(input,length,AppRelease.MAX_LIST)
             SignedIndex.verify(text,installedKey())
@@ -131,7 +135,11 @@ internal class UpdateFiles(private val app: Context) {
         val part=partial(release)
         val offset=part.length().takeIf { it in 1 until AppRelease.MAX_APK } ?: 0L
         suspend fun receive(from: Long) {
-            val url=if (source==UpdateSource.ATOMGIT) requireNotNull(repository).apk(release) else release.url
+            val url=when (source) {
+                UpdateSource.ATOMGIT -> requireNotNull(repository).directApk(release)
+                UpdateSource.ATOMGIT_API -> requireNotNull(repository).apk(release)
+                else -> release.url
+            }
             request(url,wifi,source,from) { input,length,_,range ->
                 val free=StatFs(app.cacheDir.absolutePath).availableBytes+part.length()-32L*1024*1024
                 UpdateTransfer.copy(part,input,if (range==null) 0 else from,length,range,free,progress)

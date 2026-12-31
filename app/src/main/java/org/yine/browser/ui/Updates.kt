@@ -124,7 +124,7 @@ fun Updates(browser: Browser) {
                 }
             }
             Text(when (updates.route) {
-                UpdateRoute.AUTO -> "优先使用国内 AtomGit 仓库，失败时自动切换到 GitHub。"
+                UpdateRoute.AUTO -> "已内置伊涅国内仓库，无需填写。优先从 AtomGit 更新，两条国内线路都失败时再试 GitHub。"
                 UpdateRoute.ACCELERATED -> "先尝试两个第三方镜像，失败时再连接 GitHub。"
                 UpdateRoute.DIRECT -> "只连接 GitHub 及其附件服务。"
                 UpdateRoute.ATOMGIT -> "仅使用 AtomGit，不回退到 GitHub。切回上方线路会清除自定义地址。"
@@ -160,7 +160,7 @@ fun Updates(browser: Browser) {
     }
     Text(when {
         !updates.supported -> "开发版与正式版的包名不同，不会自动下载安装包。"
-        independent -> "仅向 api.atomgit.com 与 file-cdn.gitcode.com 请求公开更新。伊涅会验证清单和安装包的签名。"
+        independent -> "只连接 AtomGit 发行页、备用接口和附件服务。无需登录，伊涅会验证清单和安装包的签名。"
         updates.route==UpdateRoute.DIRECT -> "仅向 GitHub 请求公开更新。伊涅会验证清单和安装包的签名。"
         updates.route==UpdateRoute.AUTO -> "直接访问伊涅在 AtomGit 和 GitHub 上的公开发行版。检查更新无需登录，不发送浏览记录。安装前验证清单和安装包签名。"
         else -> "第三方镜像 gh-proxy.com 和 ghproxy.net 从 GitHub 代取公开文件。伊涅会验证清单和安装包的签名，不发送浏览记录。"

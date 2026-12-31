@@ -19,7 +19,7 @@
 
 正式版在「设置 → 软件更新」中提供以下选择。可分别关闭自动检查和 Wi-Fi 自动下载。只有打开检查、手动检查、切换线路或下载时才会请求公开发行文件。
 
-- 0.6.2 起，「自动」先向 `api.atomgit.com` 查询 `Ivseznayfews/Yine` 的发行版，使用该接口和 `file-cdn.gitcode.com` 获取清单与 APK。请求或校验失败时再尝试 GitHub 及其附件服务。正常访问 AtomGit 时无需访问 GitHub。
+- 0.6.3 起，「自动」优先通过 `atomgit.com` 获取 `Ivseznayfews/Yine` 的签名清单和对应版本的 APK。直链失败时改用 `api.atomgit.com`。两种方式都使用 `file-cdn.gitcode.com` 提供的附件。两条国内路径的请求或校验均失败时再尝试 GitHub 及其附件服务。0.6.2 仅使用 AtomGit 接口和 GitHub。
 - 「仅 AtomGit」不会回退到 GitHub。再次点击该项可以修改仓库，切换到其他线路会清除自定义地址。「仅 GitHub」只使用 GitHub 和其附件服务。更新功能无需登录，不会关联开发平台账号。
 - 只有选择「镜像优先」才会向第三方代理 `gh-proxy.com` 和 `ghproxy.net` 请求公开 GitHub 文件。该模式在代理不可用时回退到 GitHub。
 - 上述服务可看到请求时间、网络地址、仓库路径和文件名。安装包文件名包括架构和目标版本。更新器不传送网页历史、搜索词、密码、书签、设备标识符、标签内容或登录凭据。手动打开版本说明属于普通网页浏览。
