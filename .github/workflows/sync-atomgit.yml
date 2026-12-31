@@ -1,0 +1,46 @@
+name: 同步正式版到 AtomGit
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      verify_only:
+        description: 仅检查最新正式版和国内附件，不写入 AtomGit
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yine-atomgit-release
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: >-
+      github.repository == 'Ivseznayfews/Yine' &&
+      ((github.event_name == 'release' && !github.event.release.draft && !github.event.release.prerelease) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 仅使用主分支上的发布工具
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: 测试发布保护
+        run: python3 -m unittest discover -s tools -p 'test_sync_atomgit.py'
+      - name: 核对 GitHub 正式版并同步
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATOMGIT_TOKEN: ${{ !inputs.verify_only && secrets.ATOMGIT_TOKEN || '' }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+        run: |
+          args=(--tag "$RELEASE_TAG")
+          if [[ "$VERIFY_ONLY" == "true" ]]; then args+=(--check); fi
+          python3 -u tools/sync_atomgit.py "${args[@]}"

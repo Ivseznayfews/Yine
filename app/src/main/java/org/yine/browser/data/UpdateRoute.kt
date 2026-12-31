@@ -45,21 +45,14 @@ internal enum class UpdateSource(val label: String, private val prefix: String) 
 
 internal enum class UpdateRoute(val title: String, val sources: List<UpdateSource>) {
     AUTO("自动",listOf(UpdateSource.ATOMGIT,UpdateSource.ATOMGIT_API,UpdateSource.GITHUB)),
-    ACCELERATED("镜像优先",listOf(UpdateSource.ACCELERATOR,UpdateSource.MIRROR,UpdateSource.GITHUB)),
-    DIRECT("仅 GitHub",listOf(UpdateSource.GITHUB)),
-    ATOMGIT("仅 AtomGit",listOf(UpdateSource.ATOMGIT,UpdateSource.ATOMGIT_API));
+    ATOMGIT("AtomGit",listOf(UpdateSource.ATOMGIT,UpdateSource.ATOMGIT_API)),
+    DIRECT("GitHub",listOf(UpdateSource.GITHUB)),
+    ACCELERATED("镜像优先",listOf(UpdateSource.ACCELERATOR,UpdateSource.MIRROR,UpdateSource.GITHUB));
 
-    fun repository(custom: AtomRepository?): AtomRepository? = when (this) {
-        AUTO -> AtomRepository.official
-        ATOMGIT -> custom ?: AtomRepository.official
-        else -> null
-    }
-
-    suspend fun <T> attempt(preferred: UpdateSource?=null, action: suspend (UpdateSource)->T): T {
-        val order=if (preferred!=null && preferred in sources && (this==AUTO || preferred!=UpdateSource.GITHUB))
-            listOf(preferred)+sources.filterNot { it==preferred } else sources
+    // A successful fallback must never silently become the primary download source.
+    suspend fun <T> attempt(action: suspend (UpdateSource)->T): T {
         var failure: Exception?=null
-        for (source in order) {
+        for (source in sources) {
             currentCoroutineContext().ensureActive()
             try { return action(source) }
             catch (e: CancellationException) { throw e }

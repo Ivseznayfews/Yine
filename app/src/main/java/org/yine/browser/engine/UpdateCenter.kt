@@ -18,9 +18,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.*
 import org.yine.browser.BuildConfig
 import org.yine.browser.data.AppRelease
-import org.yine.browser.data.AtomRepository
 import org.yine.browser.data.UpdateRoute
-import org.yine.browser.data.UpdateSource
 import org.yine.browser.data.UpdateTransfer
 import java.io.IOException
 
@@ -40,22 +38,25 @@ class UpdateCenter private constructor(private val app: Application) {
         it.name==store.getString("route",null)
     } ?: UpdateRoute.AUTO)
         private set
-    internal var repository by mutableStateOf(route.repository(AtomRepository.parse(store.getString("atom_repo",null))))
-        private set
-    internal var lastSource by mutableStateOf(UpdateSource.entries.firstOrNull { it.name==store.getString("source",null) })
+    init {
+        // Keep an explicit route choice on upgrade, but discard the old editable repository.
+        if (store.contains("atom_repo")) store.edit {
+            remove("atom_repo")
+            remove("source")
+            remove("last")
+            remove("attempt")
+        }
+    }
+    internal var lastSource by mutableStateOf(route.sources.firstOrNull { it.name==store.getString("source",null) })
         private set
 
-    internal fun chooseRoute(next: UpdateRoute, atom: AtomRepository?=null) {
-        if (busy || !supported) return
-        val selected=next.repository(atom)
-        if (route==next && repository?.path==selected?.path) return
+    internal fun chooseRoute(next: UpdateRoute) {
+        if (busy || !supported || route==next) return
         route=next
-        repository=selected
         lastSource=null
         lastCheck=0L
         store.edit {
             putString("route",next.name)
-            putString("atom_repo",selected?.path?.takeIf { next==UpdateRoute.ATOMGIT && it!=AtomRepository.official.path })
             remove("source")
             remove("last")
         }
@@ -154,7 +155,7 @@ class UpdateCenter private constructor(private val app: Application) {
             catch (cancel: CancellationException) { throw cancel }
             catch (_: UpdateTransfer.NoSpace) { error="存储空间不足，请清理后重试" }
             catch (_: IOException) {
-                error=if (route==UpdateRoute.ATOMGIT) "无法获取 AtomGit 更新，请检查网络、仓库地址和发行版附件"
+                error=if (route==UpdateRoute.ATOMGIT) "AtomGit 暂时不可用，请稍后重试或切换到「自动」"
                 else "暂时无法获取更新，请检查网络或切换更新线路"
             }
             catch (_: Exception) { error="版本或安装包验证失败，已停止更新" }
@@ -195,7 +196,7 @@ class UpdateCenter private constructor(private val app: Application) {
         }
         val latest=route.attempt { source ->
             status="正在检查更新 · "+source.label
-            val result=withContext(Dispatchers.IO) { files.latest(source,repository) }
+            val result=withContext(Dispatchers.IO) { files.latest(source) }
             result.checkFreshness(BuildConfig.VERSION_NAME,available)
             lastSource=source
             result
@@ -242,11 +243,11 @@ class UpdateCenter private constructor(private val app: Application) {
         ready=false
         downloading=true
         try {
-            route.attempt(lastSource) { source ->
+            route.attempt { source ->
                 progress=0f
                 status="正在下载 ${release.version} · "+source.label
                 withContext(Dispatchers.IO) {
-                    files.download(release,network,source,repository) { received,total ->
+                    files.download(release,network,source) { received,total ->
                         savedBytes=received
                         progress=if (total>0) received.toFloat()/total else 0f
                         if (received==total) status="正在核对安装包和签名"

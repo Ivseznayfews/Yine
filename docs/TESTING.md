@@ -1,5 +1,12 @@
 # 伊涅验证记录
 
+## 0.6.4 更新线路和发行同步
+
+- JVM 单元测试 60 项，Android 16 AOSP x86_64 模拟器测试 36 项，全部通过。Lint 无错误，调试版 4 条、发布版 5 条警告。三个 APK 通过原签名证书、包名、版本、架构及 16 KB 对齐检查。
+- 在模拟器上将已选「仅 AtomGit」的 0.6.3 覆盖安装为 0.6.4，保留了线路选择。重复点击 AtomGit 没有输入框。自动化测试覆盖四个选项互斥、放大字体换行、忙碌时禁用、优先直链、失败换线和续传时恢复首选线路。[查看线路界面](screenshots/update-routes.png)
+- 用 `python3 -m unittest discover -s tools -p 'test_sync_atomgit.py'` 在离线环境测试发布顺序、中断重试、回调超时、拒绝错误摘要及签名、阻止回退和上传凭据隔离。用 `actionlint .github/workflows/sync-atomgit.yml` 检查工作流。
+- 使用 `python3 tools/sync_atomgit.py --check --tag v0.6.3` 对照 GitHub 和 AtomGit 的公开附件。三个 APK 与签名清单一致，公开下载直链返回同一清单，国内旧版缺少可选的源码包。只读检查不创建版本或上传文件。实际写入需仓库维护者配置密钥后验证。未在 ARM 实机测试。
+
 ## 0.6.3 国内发行版直链
 
 - 59 项 JVM 单元测试、35 项 Android 16 AOSP x86_64 模拟器测试通过。Lint 无错误，调试版 4 条、发布版 5 条警告。

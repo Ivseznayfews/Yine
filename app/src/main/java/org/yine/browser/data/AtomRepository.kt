@@ -3,15 +3,18 @@ package org.yine.browser.data
 import org.json.JSONObject
 import java.net.URI
 
-/** Release locations are built locally. Never follow links supplied by descriptions or JSON. */
-internal class AtomRepository private constructor(val path: String) {
-    val homepage get() = "https://atomgit.com/$path"
-    // The public release links work independently of the anonymous REST API quota.
-    val directManifest get() = "$homepage/releases/download/latest/SHA256SUMS"
-    fun directApk(release: AppRelease) = "$homepage/releases/download/v${release.version}/${release.filename}"
+/** Only the built-in project supplies releases. Never use download links from metadata. */
+internal object AtomRepository {
+    const val path = "Ivseznayfews/Yine"
+    const val homepage = "https://atomgit.com/$path"
+    private const val direct = "$homepage/releases/download"
+    private const val root = "https://api.atomgit.com/api/v5/repos/$path/releases"
+    const val directManifest = "$direct/latest/SHA256SUMS"
+    const val latest = "$root/latest?type=latest"
+    const val MAX_METADATA = 256 * 1024
+    private val assetPath = Regex("""/11723857/releases/[A-Za-z0-9_-][A-Za-z0-9_.-]*/([^/]+)""")
 
-    private val root get() = "https://api.atomgit.com/api/v5/repos/$path/releases"
-    val latest get() = "$root/latest?type=latest"
+    fun directApk(release: AppRelease) = "$direct/v${release.version}/${release.filename}"
 
     fun manifest(version: String): String {
         require(AppRelease.validVersion(version))
@@ -20,50 +23,37 @@ internal class AtomRepository private constructor(val path: String) {
 
     fun apk(release: AppRelease) = "$root/v${release.version}/attach_files/${release.filename}/download"
 
-    companion object {
-        val official = AtomRepository("Ivseznayfews/Yine")
-        const val MAX_METADATA = 256 * 1024
-        private val component = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
-        private val assetPath = Regex("""/[0-9]+/releases/[A-Za-z0-9_-][A-Za-z0-9_.-]*/([^/]+)""")
-        private val directPath = Regex("""/([^/]+/[^/]+)/releases/download/([^/]+)/([^/]+)""")
+    fun version(text: String): String {
+        val info=try { JSONObject(text) } catch (e: org.json.JSONException) { throw IllegalArgumentException(e) }
+        require(!info.optBoolean("draft") && !info.optBoolean("prerelease"))
+        val tag=info.optString("tag_name")
+        require(tag.startsWith("v") && AppRelease.validVersion(tag.drop(1)))
+        return tag.drop(1)
+    }
 
-        fun parse(input: String?): AtomRepository? {
-            val text=input?.trim()?.takeIf { it.length in 3..250 } ?: return null
-            val parts=text.removePrefix("https://atomgit.com/").removeSuffix("/")
-                .removeSuffix("/releases").removeSuffix(".git").split('/')
-            if (parts.size!=2 || parts.any { !component.matches(it) || ".." in it || it.endsWith('.') }) return null
-            return AtomRepository(parts.joinToString("/"))
+    private fun attachment(request: String): String {
+        if (request==directManifest) return "SHA256SUMS"
+        val api=request.startsWith("$root/v")
+        val prefix=if (api) "$root/v" else "$direct/v"
+        require(request.startsWith(prefix))
+        val version=request.removePrefix(prefix).substringBefore('/')
+        require(AppRelease.validVersion(version))
+        if (api && request==manifest(version)) return "SHA256SUMS"
+        val file=AppRelease.architectures.map { "Yine-$version-$it.apk" }.firstOrNull {
+            request==if (api) "$root/v$version/attach_files/$it/download" else "$direct/v$version/$it"
         }
+        return requireNotNull(file)
+    }
 
-        fun version(text: String): String {
-            val info=try { JSONObject(text) } catch (e: org.json.JSONException) { throw IllegalArgumentException(e) }
-            require(!info.optBoolean("draft") && !info.optBoolean("prerelease"))
-            val tag=info.optString("tag_name")
-            require(tag.startsWith("v") && AppRelease.validVersion(tag.drop(1)))
-            return tag.drop(1)
+    fun validateHop(request: String, uri: URI) {
+        if (request==latest) {
+            require(uri.toASCIIString()==latest)
+            return
         }
-
-        fun validateHop(request: String, uri: URI) {
-            // request is built locally by the property/functions above. Only attachment requests may redirect.
-            val api=request.startsWith("https://api.atomgit.com/api/v5/repos/")
-            if (!api) {
-                val start=URI(request)
-                require(start.scheme=="https" && start.rawAuthority=="atomgit.com" &&
-                    start.rawQuery==null && start.fragment==null)
-                val (repo,tag,file)=requireNotNull(directPath.matchEntire(start.rawPath)).destructured
-                require(parse(repo)?.path==repo)
-                if (tag=="latest") require(file=="SHA256SUMS")
-                else {
-                    val version=tag.removePrefix("v")
-                    require(tag.startsWith("v") && AppRelease.validVersion(version) &&
-                        AppRelease.architectures.any { file=="Yine-$version-$it.apk" })
-                }
-            }
-            if (uri.toASCIIString()==request) return
-            require((!api || request.endsWith("/download")) && uri.scheme=="https" && uri.host=="file-cdn.gitcode.com" &&
-                uri.port in listOf(-1,443) && uri.rawUserInfo==null && uri.fragment==null)
-            val filename=assetPath.matchEntire(uri.rawPath)?.groupValues?.get(1)
-            require(filename==request.removeSuffix("/download").substringAfterLast('/'))
-        }
+        val file=attachment(request)
+        if (uri.toASCIIString()==request) return
+        require(uri.scheme=="https" && uri.host=="file-cdn.gitcode.com" &&
+            uri.port in listOf(-1,443) && uri.rawUserInfo==null && uri.fragment==null)
+        require(assetPath.matchEntire(uri.rawPath)?.groupValues?.get(1)==file)
     }
 }

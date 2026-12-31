@@ -5,7 +5,6 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,8 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,7 +40,6 @@ fun Updates(browser: Browser) {
     val context=LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     var permission by remember { mutableStateOf(false) }
-    var editAtom by remember { mutableStateOf(false) }
     val independent=updates.route==UpdateRoute.ATOMGIT
     val checked=updates.lastCheck
     val stamp=remember(checked) {
@@ -112,36 +110,13 @@ fun Updates(browser: Browser) {
                 Text("更新线路",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f))
                 updates.lastSource?.let {Text("上次 · "+it.label,color=colors.onSurfaceVariant,fontSize=12.sp)}
             }
-            Row(Modifier.fillMaxWidth().selectableGroup().background(colors.surfaceVariant,CircleShape).padding(4.dp)) {
-                UpdateRoute.entries.filter { it!=UpdateRoute.ATOMGIT }.forEach { route ->
-                    val selected=route==updates.route
-                    Box(Modifier.weight(1f).clip(CircleShape).background(if (selected) colors.surface else colors.surfaceVariant)
-                        .selectable(selected,enabled=!updates.busy,role=Role.RadioButton) { updates.chooseRoute(route) }.padding(vertical=10.dp),
-                        contentAlignment=Alignment.Center) {
-                        Text(route.title,fontSize=13.sp,color=if (selected) colors.primary else colors.onSurfaceVariant,
-                            fontWeight=if (selected) FontWeight.Bold else FontWeight.Normal)
-                    }
-                }
-            }
+            UpdateRoutePicker(updates.route,!updates.busy,updates::chooseRoute)
             Text(when (updates.route) {
-                UpdateRoute.AUTO -> "已内置伊涅国内仓库，无需填写。优先从 AtomGit 更新，两条国内线路都失败时再试 GitHub。"
+                UpdateRoute.AUTO -> "优先使用 AtomGit 直链，再试国内备用接口。两者都不可用时才连接 GitHub。"
+                UpdateRoute.ATOMGIT -> "只从伊涅的 AtomGit 仓库检查和下载更新。"
+                UpdateRoute.DIRECT -> "只从 GitHub 检查和下载更新。"
                 UpdateRoute.ACCELERATED -> "先尝试两个第三方镜像，失败时再连接 GitHub。"
-                UpdateRoute.DIRECT -> "只连接 GitHub 及其附件服务。"
-                UpdateRoute.ATOMGIT -> "仅使用 AtomGit，不回退到 GitHub。切回上方线路会清除自定义地址。"
             },fontSize=12.sp,lineHeight=18.sp,color=colors.onSurfaceVariant)
-            HorizontalDivider(color=colors.outlineVariant)
-            TextButton({if (independent) editAtom=true else updates.chooseRoute(UpdateRoute.ATOMGIT)},
-                Modifier.fillMaxWidth(),enabled=!updates.busy,
-                contentPadding=PaddingValues(horizontal=2.dp,vertical=4.dp)) {
-                Glyph(if (independent) R.drawable.ic_check else R.drawable.ic_globe,size=18.dp,tint=colors.primary)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("仅 AtomGit",fontSize=14.sp)
-                    Text(if (independent) updates.repository?.path.orEmpty()+" · 点击编辑" else "只从国内仓库检查和下载",
-                        fontSize=12.sp,lineHeight=17.sp,color=colors.onSurfaceVariant)
-                }
-                Glyph(R.drawable.ic_chevron_right,size=16.dp,tint=colors.outline)
-            }
         }
     }
     Group {
@@ -150,9 +125,9 @@ fun Updates(browser: Browser) {
             if (updates.enabled) ToggleSetting(R.drawable.ic_download,"Wi-Fi 自动下载",
                 "仅在不计流量的 Wi-Fi 下自动下载，安装前需确认",updates.wifiDownload,updates::setWifi)
         }
-        if (independent || updates.route==UpdateRoute.AUTO) updates.repository?.let { repo ->
-            Setting(R.drawable.ic_external_link,"查看 AtomGit 发行版",repo.path) {
-                browser.navigate(repo.homepage+"/releases")
+        if (independent || updates.route==UpdateRoute.AUTO) {
+            Setting(R.drawable.ic_external_link,"查看 AtomGit 发行版",AtomRepository.path) {
+                browser.navigate(AtomRepository.homepage+"/releases")
             }
         } else Setting(R.drawable.ic_external_link,"查看 GitHub 版本说明","Ivseznayfews / Yine") {
             browser.navigate(AppRelease.ROOT+"/latest")
@@ -166,25 +141,6 @@ fun Updates(browser: Browser) {
         else -> "第三方镜像 gh-proxy.com 和 ghproxy.net 从 GitHub 代取公开文件。伊涅会验证清单和安装包的签名，不发送浏览记录。"
     },color=colors.onSurfaceVariant,
         fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(horizontal=6.dp))
-    if (editAtom) {
-        var input by remember { mutableStateOf(updates.repository?.homepage.orEmpty()) }
-        val repo=remember(input) { AtomRepository.parse(input) }
-        AlertDialog(onDismissRequest={editAtom=false},title={Text("AtomGit 独立更新")},text={
-            Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text("填写发布伊涅的 AtomGit 公开仓库。启用后只从该平台检查和下载，平台可看到网络地址和文件名。无需登录。")
-                OutlinedTextField(input,{input=it.take(250)},Modifier.fillMaxWidth(),singleLine=true,
-                    label={Text("仓库链接或 用户名/仓库名")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),
-                    isError=input.isNotBlank() && repo==null)
-                Text("请勿输入密码或令牌。仓库必须提供伊涅原签名的更新清单和 APK。",fontSize=13.sp)
-            }
-        },confirmButton={
-            TextButton({
-                editAtom=false
-                if (independent && updates.repository?.path==repo?.path) updates.check()
-                else updates.chooseRoute(UpdateRoute.ATOMGIT,repo)
-            },enabled=repo!=null && !updates.busy) { Text("启用并检查") }
-        },dismissButton={ TextButton({editAtom=false}) {Text("取消")} })
-    }
     if (confirm) AlertDialog(onDismissRequest={confirm=false},title={Text("现在下载安装包？")},
         text={Text("本次手动下载约 100 MB，可能使用移动流量。安装前会再次请你确认。")},
         confirmButton={TextButton({confirm=false; updates.downloadNow()}) {Text("下载")}},
@@ -196,4 +152,34 @@ fun Updates(browser: Browser) {
             runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 ("package:"+context.packageName).toUri())) }.onFailure { browser.notifyUser("请在系统设置中允许伊涅安装应用") }
         }) { Text("前往设置") }},dismissButton={TextButton({ permission=false }) { Text("稍后") }})
+}
+
+@Composable
+internal fun UpdateRoutePicker(current: UpdateRoute, enabled: Boolean, select: (UpdateRoute)->Unit) {
+    val scale=LocalDensity.current.fontScale
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns=when {
+            maxWidth>=264.dp*scale -> 4
+            maxWidth>=128.dp*scale -> 2
+            else -> 1
+        }
+        Column(Modifier.fillMaxWidth().selectableGroup()
+            .background(colors.surfaceVariant,RoundedCornerShape(28.dp)).padding(4.dp),
+            verticalArrangement=Arrangement.spacedBy(4.dp)) {
+            UpdateRoute.entries.chunked(columns).forEach { routes ->
+                Row(Modifier.fillMaxWidth()) {
+                    routes.forEach { route ->
+                        val selected=route==current
+                        Box(Modifier.weight(1f).clip(CircleShape)
+                            .background(if (selected) colors.primary else colors.surfaceVariant)
+                            .selectable(selected,enabled=enabled,role=Role.RadioButton) { select(route) }
+                            .heightIn(min=48.dp).padding(vertical=6.dp),contentAlignment=Alignment.Center) {
+                            Text(route.title,fontSize=13.sp,color=if (selected) colors.onPrimary else colors.onSurfaceVariant,
+                                fontWeight=if (selected) FontWeight.Bold else FontWeight.Normal)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

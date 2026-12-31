@@ -1,6 +1,6 @@
 # 伊涅 Yine
 
-伊涅是一款中文 Android 浏览器，使用 Kotlin 和 Jetpack Compose 开发。0.6.3 是本地签名的预览版，支持 Android 8.0 及以上系统。首页的快捷访问初始为空，添加、修改和删除都由你决定。
+伊涅是一款中文 Android 浏览器，使用 Kotlin 和 Jetpack Compose 开发。预览版在本地签名，支持 Android 8.0 及以上系统。首页的快捷访问初始为空，添加、修改和删除都由你决定。
 
 <p>
   <img src="docs/screenshots/home.png" width="220" alt="晨湖首页">
@@ -12,9 +12,9 @@
 
 ## 安装
 
-使用同签名的 0.1.0 至 0.6.2 预览版时，可直接安装同架构的 0.6.3 覆盖升级。请保留原应用和本地数据。新版仍使用同一包名和签名证书。
+从 [AtomGit 国内发行页](https://atomgit.com/Ivseznayfews/Yine/releases) 或 [GitHub 最新正式版](https://github.com/Ivseznayfews/Yine/releases/latest) 选择对应的安装包。沿用同一签名证书和包名时，可直接覆盖升级。请保留原应用和本地数据。
 
-从 [AtomGit 国内发行页](https://atomgit.com/Ivseznayfews/Yine/releases/v0.6.3) 或 [GitHub Releases](https://github.com/Ivseznayfews/Yine/releases/tag/v0.6.3) 选择对应的安装包。直接在手机打开 APK，或使用 Android Platform Tools 安装。只在自己的设备上确认安装。
+以下是已发布的 0.6.3 直链。可以直接在手机打开 APK，或使用 Android Platform Tools 安装。使用较新版本时请以前面的发行页为准。
 
 | 设备 | 文件 |
 | --- | --- |
@@ -33,14 +33,16 @@ adb install -r Yine-0.6.3-arm64-v8a.apk
 
 ## 自动更新
 
-0.6.3 默认从伊涅的国内仓库检查和下载更新，无需填写地址或登录。打开「设置 → 软件更新」可更改线路。手动选择过的线路会在升级时保留。
+0.6.4 在「设置 → 软件更新」中并列显示「自动」「AtomGit」「GitHub」「镜像优先」四个选项，不用填写地址或登录。升级时保留手动选择的线路。
 
-- 「自动」先从 AtomGit 发行页直接获取签名清单和安装包。直链不可用时尝试 AtomGit 备用接口，两条国内路径都失败时再尝试 GitHub。
-- 「仅 AtomGit」和「仅 GitHub」分别限定访问范围。「镜像优先」使用两个第三方代理访问 GitHub，详情见[隐私说明](docs/PRIVACY.md)。
+- 「自动」在检查、下载和续传时都优先使用 AtomGit 发行版直链。直链不可用时尝试 AtomGit 备用接口，两条国内路径都失败时再尝试 GitHub。
+- 单选「AtomGit」或「GitHub」时只使用对应平台。「镜像优先」使用两个第三方代理访问 GitHub，详情见[隐私说明](docs/PRIVACY.md)。
 - 旧版若因接口限流无法检查更新，直接下载上面的国内安装包覆盖安装一次即可，无需手填仓库。
 - 默认定期检查，在不计流量的 Wi-Fi 下自动下载，可暂停和续传。安装前核对清单签名、文件摘要、包名、签名证书、版本和架构，最后由 Android 请求确认。可分别关闭自动下载和自动检查。
 
-[查看更新与双仓库发布步骤](docs/UPDATES.md) · [查看自动下载实测截图](docs/screenshots/update.png)
+仓库维护者一次性配置 `ATOMGIT_TOKEN` 后，只需在 GitHub 发布最新正式版。GitHub Actions 会校验并同步发行附件到 AtomGit。签名私钥始终保存在本机。
+
+[更新线路截图](docs/screenshots/update-routes.png) · [查看自动下载实测截图](docs/screenshots/update.png) · [一次性设置与发布步骤](docs/UPDATES.md) · [检查同步结果](https://github.com/Ivseznayfews/Yine/actions/workflows/sync-atomgit.yml)
 
 ## 标签预览与广告过滤
 

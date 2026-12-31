@@ -67,9 +67,9 @@ class UpdateRouteTest {
             }
             assertEquals(UpdateSource.GITHUB,selected)
             assertEquals(listOf(UpdateSource.ATOMGIT,UpdateSource.ATOMGIT_API,UpdateSource.GITHUB),calls)
-            assertEquals(selected,UpdateRoute.AUTO.attempt(selected) { it })
-            assertEquals(UpdateSource.ACCELERATOR,UpdateRoute.ACCELERATED.attempt(UpdateSource.GITHUB) { it })
-            assertEquals(UpdateSource.GITHUB,UpdateRoute.DIRECT.attempt(selected) { it })
+            assertEquals(UpdateSource.ATOMGIT,UpdateRoute.AUTO.attempt { it })
+            assertEquals(UpdateSource.ACCELERATOR,UpdateRoute.ACCELERATED.attempt { it })
+            assertEquals(UpdateSource.GITHUB,UpdateRoute.DIRECT.attempt { it })
             for (route in UpdateRoute.entries) {
                 if (route==UpdateRoute.DIRECT || route==UpdateRoute.ACCELERATED) assertFalse(route.sources.any { it.isAtomGit })
                 for (error in listOf(CancellationException(),UpdateTransfer.NoSpace())) {
@@ -80,24 +80,21 @@ class UpdateRouteTest {
                 }
             }
             calls.clear()
-            runCatching { UpdateRoute.ATOMGIT.attempt<Unit>(UpdateSource.GITHUB) { calls+=it; throw IOException() } }
+            runCatching { UpdateRoute.ATOMGIT.attempt<Unit> { calls+=it; throw IOException() } }
             assertEquals(listOf(UpdateSource.ATOMGIT,UpdateSource.ATOMGIT_API),calls)
         }
     }
 
     @Test fun automaticChecksUseTheOfficialDomesticProjectWithoutThirdPartyMirrors() {
-        val custom=AtomRepository.parse("demo/Yine")
-        val official=requireNotNull(UpdateRoute.AUTO.repository(custom))
+        val official=AtomRepository
         assertEquals("Ivseznayfews/Yine",official.path)
-        assertSame(official,UpdateRoute.ATOMGIT.repository(null))
-        assertSame(custom,UpdateRoute.ATOMGIT.repository(custom))
-        assertNull(UpdateRoute.DIRECT.repository(custom))
-        assertNull(UpdateRoute.ACCELERATED.repository(custom))
+        assertEquals(listOf("自动","AtomGit","GitHub","镜像优先"),UpdateRoute.entries.map { it.title })
+        assertEquals(listOf(UpdateSource.GITHUB),UpdateRoute.DIRECT.sources)
         val url=official.manifest("0.6.1")
         AtomRepository.validateHop(url,URI("https://file-cdn.gitcode.com/11723857/releases/untagger_9c96c92109f94ed6a621abb0d130028c/SHA256SUMS"))
         runBlocking {
             assertEquals(UpdateSource.ATOMGIT,UpdateRoute.AUTO.attempt { it })
-            assertEquals(UpdateSource.ATOMGIT,UpdateRoute.ATOMGIT.attempt(UpdateSource.GITHUB) { it })
+            assertEquals(UpdateSource.ATOMGIT,UpdateRoute.ATOMGIT.attempt { it })
             assertEquals(UpdateSource.GITHUB,UpdateRoute.AUTO.attempt {
                 if (it.isAtomGit) throw IllegalArgumentException()
                 it
@@ -106,7 +103,7 @@ class UpdateRouteTest {
     }
 
     @Test fun publicReleaseLinksCanUpdateWithoutAnyApiOrGitHubCalls() {
-        val repo=AtomRepository.official
+        val repo=AtomRepository
         val base="https://atomgit.com/Ivseznayfews/Yine/releases/download/"
         assertEquals(base+"latest/SHA256SUMS",repo.directManifest)
         val cdn="https://file-cdn.gitcode.com/11723857/releases/untagger_12/"
@@ -146,28 +143,42 @@ class UpdateRouteTest {
         }
     }
 
-    @Test fun atomGitUsesOnlyTheSelectedRepositoryAndTrustedAttachmentNames() {
-        val project=requireNotNull(AtomRepository.parse("https://atomgit.com/demo/Yine/"))
-        assertEquals("demo/Yine",project.path)
-        assertEquals(project.path,AtomRepository.parse("demo/Yine")?.path)
-        assertEquals(project.path,AtomRepository.parse(project.homepage+".git")?.path)
-        val root="https://api.atomgit.com/api/v5/repos/demo/Yine/releases"
-        assertEquals(root+"/latest?type=latest",project.latest)
-        assertEquals(root+"/v0.6.2/attach_files/SHA256SUMS/download",project.manifest("0.6.2"))
-        val url=project.apk(release)
+    @Test fun atomGitOnlyAcceptsTheBuiltInRepositoryAndItsOwnCdnFiles() {
+        val root="https://api.atomgit.com/api/v5/repos/Ivseznayfews/Yine/releases"
+        assertEquals(root+"/latest?type=latest",AtomRepository.latest)
+        assertEquals(root+"/v0.6.2/attach_files/SHA256SUMS/download",AtomRepository.manifest("0.6.2"))
+        val url=AtomRepository.apk(release)
         assertEquals(root+"/v0.6.2/attach_files/"+release.filename+"/download",url)
-        val cdn="https://file-cdn.gitcode.com/8744960/releases/untagger_ab123/"+release.filename+"?token=abc"
+        val cdn="https://file-cdn.gitcode.com/11723857/releases/untagger_ab123/"+release.filename+"?token=abc"
         AtomRepository.validateHop(url,URI(cdn))
-        assertEquals(URI(url),UpdateSource.ATOMGIT.address(url))
-        for (bad in listOf("", "a", "a/b/c","a/..","http://atomgit.com/a/b","https://atomgit.com.example.org/a/b",
-            "a/b?token=abc","a/b#ref","a%2fb/c","demo@atomgit.com/demo","a/b\\c","a/b/d/../", "https://token@atomgit.com/a/b")) {
-            assertNull(bad,AtomRepository.parse(bad))
+        assertEquals(URI(url),UpdateSource.ATOMGIT_API.address(url))
+        for (original in listOf(url,AtomRepository.latest,AtomRepository.manifest(release.version),
+            AtomRepository.directManifest,AtomRepository.directApk(release))) {
+            assertEquals(URI(original),UpdateSource.ATOMGIT.address(original))
+            for (bad in listOf(original.replace("Ivseznayfews","other"),original+"#other",original+"?x",
+                original.replace("https://","http://"),original.replace("Yine/","Other/"))) {
+                assertThrows(IllegalArgumentException::class.java) { UpdateSource.ATOMGIT.address(bad) }
+            }
         }
         for (bad in listOf(cdn.replace("https","http"),cdn.replace("gitcode.com","example.org"),
-            cdn.replace("file-cdn","user@file-cdn"),cdn.replace(release.filename,"other.apk"),release.url,project.latest)) {
+            cdn.replace("11723857","12345"),cdn.replace("file-cdn","user@file-cdn"),
+            cdn.replace(release.filename,"other.apk"),release.url,AtomRepository.latest)) {
             assertThrows(IllegalArgumentException::class.java) { AtomRepository.validateHop(url,URI(bad)) }
         }
-        assertThrows(IllegalArgumentException::class.java) { AtomRepository.validateHop(project.latest,URI(cdn)) }
+        assertThrows(IllegalArgumentException::class.java) { AtomRepository.validateHop(AtomRepository.latest,URI(cdn)) }
+    }
+
+    @Test fun aGitHubFallbackDoesNotChangeTheNextDownloadOrResumePriority() {
+        runBlocking {
+            val calls=mutableListOf<UpdateSource>()
+            val fallback=UpdateRoute.AUTO.attempt {
+                if (it.isAtomGit) throw IOException("temporarily offline")
+                it
+            }
+            assertEquals(UpdateSource.GITHUB,fallback)
+            repeat(2) { UpdateRoute.AUTO.attempt { calls+=it } }
+            assertEquals(listOf(UpdateSource.ATOMGIT,UpdateSource.ATOMGIT),calls)
+        }
     }
 
     @Test fun atomGitMetadataOnlySelectsAnExactStableVersion() {

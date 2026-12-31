@@ -105,18 +105,17 @@ internal class UpdateFiles(private val app: Context) {
         return String(bytes,0,offset,Charsets.UTF_8)
     }
 
-    suspend fun latest(source: UpdateSource, repository: AtomRepository?): AppRelease {
+    suspend fun latest(source: UpdateSource): AppRelease {
         val abi=installedAbi()
-        val atom=if (source.isAtomGit) requireNotNull(repository) else null
         val version=if (source==UpdateSource.ATOMGIT_API) {
-            request(requireNotNull(atom).latest,null,source,metadata=true) { input,length,_,_ ->
+            request(AtomRepository.latest,null,source,metadata=true) { input,length,_,_ ->
                 AtomRepository.version(readText(input,length,AtomRepository.MAX_METADATA))
             }
         } else null
-        val manifest=when {
-            atom==null -> AppRelease.MANIFEST
-            version==null -> atom.directManifest
-            else -> atom.manifest(version)
+        val manifest=when (source) {
+            UpdateSource.ATOMGIT -> AtomRepository.directManifest
+            UpdateSource.ATOMGIT_API -> AtomRepository.manifest(requireNotNull(version))
+            else -> AppRelease.MANIFEST
         }
         return request(manifest,null,source,metadata=true) { input,length,tagged,_ ->
             val text=readText(input,length,AppRelease.MAX_LIST)
@@ -128,7 +127,7 @@ internal class UpdateFiles(private val app: Context) {
         }
     }
 
-    suspend fun download(release: AppRelease, wifi: Network?, source: UpdateSource, repository: AtomRepository?,
+    suspend fun download(release: AppRelease, wifi: Network?, source: UpdateSource,
                          progress: (Long,Long)->Unit) {
         clean(release)
         if (!incomplete.isDirectory && !incomplete.mkdirs()) throw IOException()
@@ -136,8 +135,8 @@ internal class UpdateFiles(private val app: Context) {
         val offset=part.length().takeIf { it in 1 until AppRelease.MAX_APK } ?: 0L
         suspend fun receive(from: Long) {
             val url=when (source) {
-                UpdateSource.ATOMGIT -> requireNotNull(repository).directApk(release)
-                UpdateSource.ATOMGIT_API -> requireNotNull(repository).apk(release)
+                UpdateSource.ATOMGIT -> AtomRepository.directApk(release)
+                UpdateSource.ATOMGIT_API -> AtomRepository.apk(release)
                 else -> release.url
             }
             request(url,wifi,source,from) { input,length,_,range ->

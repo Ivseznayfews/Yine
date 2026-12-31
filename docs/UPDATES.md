@@ -2,32 +2,36 @@
 
 ## 在手机上更新
 
-0.6.3 默认从伊涅的 AtomGit 仓库获取签名清单和安装包，无需填写地址或登录。旧版可打开「设置 → 软件更新」点「检查更新」。如果旧版遇到接口限流或没有检查更新功能，请先从[国内发行页](https://atomgit.com/Ivseznayfews/Yine/releases)或[GitHub](https://github.com/Ivseznayfews/Yine/releases/latest)取得同架构的签名 APK，手动覆盖安装。大多数手机选 `arm64-v8a`，32 位 ARM 系统选 `armeabi-v7a`。**不要卸载原应用或清除数据，避免丢失本机书签、历史和密码库。**
+伊涅默认从伊涅的 AtomGit 仓库获取签名清单和安装包，无需填写地址或登录。旧版可打开「设置 → 软件更新」点「检查更新」。如果旧版遇到接口限流或没有检查更新功能，请先从[国内发行页](https://atomgit.com/Ivseznayfews/Yine/releases)或[GitHub](https://github.com/Ivseznayfews/Yine/releases/latest)取得同架构的签名 APK，手动覆盖安装。大多数手机选 `arm64-v8a`，32 位 ARM 系统选 `armeabi-v7a`。**不要卸载原应用或清除数据，避免丢失本机书签、历史和密码库。**
 
 1. 正式版默认在普通模式打开应用时按需检查，也向 Android 申请约每 12 小时的后台检查。系统省电、网络、重启和强行停止应用会影响实际检查时间。可随时手动检查。
 2. 开启「Wi-Fi 自动下载」后，发现更高版本时会在不计流量的 Wi-Fi 下自动下载。手动下载可能使用移动流量。「暂停下载」会保留已收取的部分，点「继续下载」可尝试续传。若服务器返回整个文件，伊涅会重新写入。清除进度或删除安装包后，同一版本不会反复自动下载。
 3. 显示「更新已就绪」后点「安装更新」。首次使用时按提示在系统设置中允许伊涅安装应用。返回伊涅再点一次「安装更新」，由 Android 确认安装。用完可在系统设置中关闭该权限。不同品牌的提示文字可能有差异。
 
-## 0.6.3 起的更新线路
+## 0.6.4 的更新线路
 
-| 设置 | 检查时依次尝试 | 适用情况 |
+在「设置 → 软件更新」的[同一组选项](screenshots/update-routes.png)中切换。检查、下载和续传均从所选线路的第一项开始，之前一次成功的备用线路不会改变排序。
+
+| 设置 | 依次尝试 | 适用情况 |
 | --- | --- | --- |
-| 自动（默认） | AtomGit 发行版直链 → AtomGit 接口 → GitHub | 首选国内仓库，失败后换线 |
-| 镜像优先 | gh-proxy.com → ghproxy.net → GitHub | 手机直连 GitHub 困难 |
-| 仅 GitHub | GitHub 及其附件服务 | 不想让第三方镜像接收请求 |
-| 仅 AtomGit | AtomGit 发行版直链 → AtomGit 接口 | 只使用国内仓库 |
+| 自动（默认） | AtomGit 发行版直链 → AtomGit 备用接口 → GitHub | 优先国内仓库，国内线路均失败后换到 GitHub |
+| AtomGit | AtomGit 发行版直链 → AtomGit 备用接口 | 只使用国内仓库 |
+| GitHub | GitHub 及其附件服务 | 只连接 GitHub |
+| 镜像优先 | gh-proxy.com → ghproxy.net → GitHub | 允许第三方镜像代取 GitHub 文件 |
 
-国内直链使用 [AtomGit 最新签名清单](https://atomgit.com/Ivseznayfews/Yine/releases/download/latest/SHA256SUMS)，不占用匿名接口的请求配额。校验清单签名后再按指定版本下载对应架构的安装包。0.6.2 的国内线路只有接口方式。
-
-自动模式下载 APK 时优先使用成功取得清单的线路。镜像优先模式先尝试镜像。下载失败时会在选定范围内换线，用户暂停或手机空间不足时停止。两个第三方服务要从 GitHub 取文件，镜像也可能遇到缓存、限流或连接失败。它们不是伊涅自营服务，不能保证所有地区可用。详情见[隐私说明](PRIVACY.md)。
-
-「自动」和「仅 AtomGit」已内置[伊涅国内发行仓库](https://atomgit.com/Ivseznayfews/Yine)。在「仅 AtomGit」模式中再次点击该项可以修改仓库，切回其他线路后清除自定义地址。无需登录或输入令牌。升级会保留手动设置过的线路。
+「自动」和「AtomGit」都内置[伊涅国内仓库](https://atomgit.com/Ivseznayfews/Yine)。升级保留原来的线路选择，清除旧的自定义仓库地址。无需注册、登录或填写地址。默认使用[国内最新签名清单](https://atomgit.com/Ivseznayfews/Yine/releases/download/latest/SHA256SUMS)，能避开匿名 API 的请求配额。用户暂停或手机存储空间不足时停止下载。第三方镜像可能遇到缓存、限流和连接失败，详情见[隐私说明](PRIVACY.md)。
 
 伊涅先使用已安装应用的证书核对清单签名，再按当前架构选取 APK。遇到签名错误、低于当前版本或比已知更新更旧的清单时不会据此安装。下载后和打开系统安装器前还会复核整个文件的 SHA-256、包名、版本、SDK、CPU 架构和签名。签名可检出被改写的安装包，不能解决服务不可达或服务端一直返回当前版本的问题。调试版不提供自动更新。
 
 ## 以后自己发布新版
 
-当前版本已发布后，手机用户无需操作 GitHub。只有将新代码作为正式版提供给现有用户时，仓库维护者才需要执行下面的步骤。仅向 main 推送代码不会触发手机更新。
+手机用户无需操作 GitHub 或 AtomGit。仓库维护者首次设置好发布密钥后，之后每个版本只需要上传到 GitHub 一次。
+
+### 只需设置一次
+
+1. 在 [AtomGit 令牌页面](https://atomgit.com/setting/token-classic)创建一个单独的发布令牌。按页面支持的范围，尽量限定到伊涅仓库，只授予读取、创建和修改发行版、创建对应标签和上传附件所需的权限。记下有效期，及时更新。[AtomGit 认证说明](https://docs.atomgit.com/docs/apis/)
+2. 在 [GitHub 新增仓库密钥](https://github.com/Ivseznayfews/Yine/settings/secrets/actions/new)，名称填 `ATOMGIT_TOKEN`，值粘贴上一步的令牌，保存为 Actions secret。请勿将令牌发到聊天、写入仓库、发布说明或手机应用。[GitHub 密钥说明](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
+3. 在 [GitHub Actions](https://github.com/Ivseznayfews/Yine/actions/workflows/sync-atomgit.yml) 可选「Run workflow」→ `main`，勾选「仅检查」演练已发布的最新正式版。只读模式无需令牌，不验证写权限。**保存密钥本身不会触发发布**。如果新版还在草稿中，正常发布该草稿即可。如果已发布，请按文末步骤补同步。
 
 ### 1. 在电脑上打包
 
@@ -46,7 +50,7 @@ python3 tools/prepare_release.py
 ### 2. 在 GitHub 上传
 
 1. 进入 [Ivseznayfews/Yine 的新建发布页](https://github.com/Ivseznayfews/Yine/releases/new)。在标签选择器里新建与应用版本一致的标签，例如 `v0.6.4`，目标选择对应提交。
-2. 填写标题和更新说明，将同一目录下的 **三个 APK 与 SHA256SUMS** 一起拖入附件区。可另附源码压缩包。先保存草稿，检查所有文件都已上传完成。
+2. 填写标题和更新说明，将同一目录下的 **三个 APK 与 SHA256SUMS** 一起拖入附件区。可另附 `Yine-版本号-source.zip`，同时在清单末尾加上源码包的 SHA-256 行。先保存草稿，检查所有文件都已上传完成。
 3. 保留文件原名，尤其是大写的 `SHA256SUMS`，不能加 `.txt` 后缀。以 0.6.4 为例，手机端会按下列名称匹配。
 
 ```text
@@ -57,15 +61,13 @@ SHA256SUMS
 ```
 
 4. 取消勾选「预发行版」，勾选「设置为最新版本」，然后点「发布版本」。详细选项见 [GitHub 的版本管理说明](https://docs.github.com/zh/repositories/releasing-projects-on-github/managing-releases-in-a-repository)。
-5. 用未登录 GitHub 的窗口打开[最新校验清单](https://github.com/Ivseznayfews/Yine/releases/latest/download/SHA256SUMS)，确认列出的 APK 文件名和新版本号一致。在旧版伊涅里点「检查更新」，验证能显示新版。此地址使用 [GitHub 最新版本附件链接](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)。
+5. 打开[同步记录](https://github.com/Ivseznayfews/Yine/actions/workflows/sync-atomgit.yml)，确认该次运行成功。核对[国内最新清单](https://atomgit.com/Ivseznayfews/Yine/releases/download/latest/SHA256SUMS)、[GitHub 最新清单](https://github.com/Ivseznayfews/Yine/releases/latest/download/SHA256SUMS)，在旧版手机上选择「AtomGit」验证检查、下载和覆盖升级。
 
-不需要创建访问令牌、设置 GitHub Actions 密钥或把签名服务部署到服务器。
+### 3. 如何自动同步与补发
 
-### 3. 在 AtomGit 发布同一版本
+[发布工作流](../.github/workflows/sync-atomgit.yml)只处理本仓库[正式发布事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)和维护者在 main 上的手动触发。推送代码、保存草稿、预发布或重发旧版本均不会触发国内最新版替换。用另一个工作流的默认 `GITHUB_TOKEN` 发布时，GitHub [可能不会触发后续流程](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)，请手动补发。
 
-伊涅默认先检查 AtomGit。发布时请确保两边的正式版标签及文件一致，只推送源码或只发布 GitHub 可能导致国内用户仍看到旧版。
-
-1. 打开[伊涅国内仓库新建发行版](https://atomgit.com/Ivseznayfews/Yine/releases/create)，在 main 上建立同名标签，例如 `v0.6.4`。保留原项目链接和许可说明，不需要同步私人仓库。
-2. 上传同一批三个签名 APK 和原名 `SHA256SUMS`，检查均为「已上传」，勾选「设置为最新版本」并关闭预发标记。请勿上传签名密钥、密码文件或设备数据。
-3. 发布后，免登录核对[最新签名清单](https://atomgit.com/Ivseznayfews/Yine/releases/download/latest/SHA256SUMS)和[备用接口](https://api.atomgit.com/api/v5/repos/Ivseznayfews/Yine/releases/latest?type=latest)。确认标签和架构正确，检查[发行版附件](https://atomgit.com/Ivseznayfews/Yine/releases)与本地文件的 SHA-256 一致。
-4. 在旧版手机上用「仅 AtomGit」测试检查、下载和覆盖安装。GitHub 与 AtomGit 的发行附件需要分别发布。平台操作详见 [AtomGit 发行版说明](https://docs.atomgit.com/docs/help/home/org_project/project_manage/release_management/release_operations/)。
+1. [同步程序](../tools/sync_atomgit.py)下载 GitHub 最新正式版，按文件名、大小和摘要核对附件，用[伊涅公钥](../tools/yine-release.pub)验证三个 APK 的清单签名。私钥和密码始终保存在本机。
+2. 在 AtomGit 以同名标签[创建预发布版](https://docs.atomgit.com/docs/apis/post-api-v-5-repos-owner-repo-releases/)，复制标题、说明，依次[上传附件](https://docs.atomgit.com/docs/apis/get-api-v-5-repos-owner-repo-releases-tag-upload-url/)。签名清单最后上传。国内仓库使用自己的默认分支创建标签，流程只同步发行版和附件，不改写国内仓库的代码历史。
+3. 核对国内每份附件的大小与摘要，确认 GitHub 最新正式版及其附件未变，才[设为国内最新版](https://docs.atomgit.com/docs/apis/patch-api-v-5-repos-owner-repo-releases-tag/)。最后用手机同一条免登录直链核对最新清单。同步期间国内可能仍返回上一正式版。
+4. 若未配置密钥、令牌过期或网络中断，修复后进入[同步工作流](https://github.com/Ivseznayfews/Yine/actions/workflows/sync-atomgit.yml)，点「Run workflow」，选择 `main`，**不勾选「仅检查」**，再点运行。它会补齐当前 GitHub 最新正式版，跳过已核对的同名文件。遇到同名文件内容不同、签名错误或国内版本更新时会停止，不会删除或覆盖现有文件。若只有公开清单暂未刷新，等缓存更新后可先运行只读检查。
