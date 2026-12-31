@@ -40,21 +40,22 @@ class UpdateCenter private constructor(private val app: Application) {
         it.name==store.getString("route",null)
     } ?: UpdateRoute.AUTO)
         private set
-    internal var repository by mutableStateOf(AtomRepository.parse(store.getString("atom_repo",null)))
+    internal var repository by mutableStateOf(route.repository(AtomRepository.parse(store.getString("atom_repo",null))))
         private set
     internal var lastSource by mutableStateOf(UpdateSource.entries.firstOrNull { it.name==store.getString("source",null) })
         private set
 
     internal fun chooseRoute(next: UpdateRoute, atom: AtomRepository?=null) {
-        if (busy || !supported || (next==UpdateRoute.ATOMGIT)!=(atom!=null)) return
-        if (route==next && repository?.path==atom?.path) return
+        if (busy || !supported) return
+        val selected=next.repository(atom)
+        if (route==next && repository?.path==selected?.path) return
         route=next
-        repository=atom
+        repository=selected
         lastSource=null
         lastCheck=0L
         store.edit {
             putString("route",next.name)
-            putString("atom_repo",atom?.path)
+            putString("atom_repo",selected?.path?.takeIf { next==UpdateRoute.ATOMGIT && it!=AtomRepository.official.path })
             remove("source")
             remove("last")
         }

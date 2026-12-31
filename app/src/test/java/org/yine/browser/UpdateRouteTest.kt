@@ -62,17 +62,16 @@ class UpdateRouteTest {
             val calls=mutableListOf<UpdateSource>()
             val selected=UpdateRoute.AUTO.attempt { source ->
                 calls+=source
-                if (source==UpdateSource.GITHUB) throw IOException()
-                if (source==UpdateSource.ACCELERATOR) throw IllegalArgumentException()
+                if (source==UpdateSource.ATOMGIT) throw IOException()
                 source
             }
-            assertEquals(UpdateSource.MIRROR,selected)
-            assertEquals(listOf(UpdateSource.GITHUB,UpdateSource.ACCELERATOR,UpdateSource.MIRROR),calls)
+            assertEquals(UpdateSource.GITHUB,selected)
+            assertEquals(listOf(UpdateSource.ATOMGIT,UpdateSource.GITHUB),calls)
             assertEquals(selected,UpdateRoute.AUTO.attempt(selected) { it })
             assertEquals(UpdateSource.ACCELERATOR,UpdateRoute.ACCELERATED.attempt(UpdateSource.GITHUB) { it })
             assertEquals(UpdateSource.GITHUB,UpdateRoute.DIRECT.attempt(selected) { it })
             for (route in UpdateRoute.entries) {
-                if (route!=UpdateRoute.ATOMGIT) assertFalse(UpdateSource.ATOMGIT in route.sources)
+                if (route==UpdateRoute.DIRECT || route==UpdateRoute.ACCELERATED) assertFalse(UpdateSource.ATOMGIT in route.sources)
                 for (error in listOf(CancellationException(),UpdateTransfer.NoSpace())) {
                     calls.clear()
                     val failure=runCatching { route.attempt<Unit> { calls+=it; throw error } }.exceptionOrNull()
@@ -83,6 +82,26 @@ class UpdateRouteTest {
             calls.clear()
             runCatching { UpdateRoute.ATOMGIT.attempt<Unit>(UpdateSource.GITHUB) { calls+=it; throw IOException() } }
             assertEquals(listOf(UpdateSource.ATOMGIT),calls)
+        }
+    }
+
+    @Test fun automaticChecksUseTheOfficialDomesticProjectWithoutThirdPartyMirrors() {
+        val custom=AtomRepository.parse("demo/Yine")
+        val official=requireNotNull(UpdateRoute.AUTO.repository(custom))
+        assertEquals("Ivseznayfews/Yine",official.path)
+        assertSame(official,UpdateRoute.ATOMGIT.repository(null))
+        assertSame(custom,UpdateRoute.ATOMGIT.repository(custom))
+        assertNull(UpdateRoute.DIRECT.repository(custom))
+        assertNull(UpdateRoute.ACCELERATED.repository(custom))
+        val url=official.manifest("0.6.1")
+        AtomRepository.validateHop(url,URI("https://file-cdn.gitcode.com/11723857/releases/untagger_9c96c92109f94ed6a621abb0d130028c/SHA256SUMS"))
+        runBlocking {
+            assertEquals(UpdateSource.ATOMGIT,UpdateRoute.AUTO.attempt { it })
+            assertEquals(UpdateSource.ATOMGIT,UpdateRoute.ATOMGIT.attempt(UpdateSource.GITHUB) { it })
+            assertEquals(UpdateSource.GITHUB,UpdateRoute.AUTO.attempt {
+                if (it==UpdateSource.ATOMGIT) throw IllegalArgumentException()
+                it
+            })
         }
     }
 

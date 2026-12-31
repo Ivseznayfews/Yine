@@ -41,10 +41,16 @@ internal enum class UpdateSource(val label: String, private val prefix: String) 
 }
 
 internal enum class UpdateRoute(val title: String, val sources: List<UpdateSource>) {
-    AUTO("自动",listOf(UpdateSource.GITHUB,UpdateSource.ACCELERATOR,UpdateSource.MIRROR)),
+    AUTO("自动",listOf(UpdateSource.ATOMGIT,UpdateSource.GITHUB)),
     ACCELERATED("镜像优先",listOf(UpdateSource.ACCELERATOR,UpdateSource.MIRROR,UpdateSource.GITHUB)),
     DIRECT("仅 GitHub",listOf(UpdateSource.GITHUB)),
-    ATOMGIT("AtomGit",listOf(UpdateSource.ATOMGIT));
+    ATOMGIT("仅 AtomGit",listOf(UpdateSource.ATOMGIT));
+
+    fun repository(custom: AtomRepository?): AtomRepository? = when (this) {
+        AUTO -> AtomRepository.official
+        ATOMGIT -> custom ?: AtomRepository.official
+        else -> null
+    }
 
     suspend fun <T> attempt(preferred: UpdateSource?=null, action: suspend (UpdateSource)->T): T {
         val order=if (preferred!=null && preferred in sources && (this==AUTO || preferred!=UpdateSource.GITHUB))

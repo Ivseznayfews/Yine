@@ -124,19 +124,20 @@ fun Updates(browser: Browser) {
                 }
             }
             Text(when (updates.route) {
-                UpdateRoute.AUTO -> "先连接 GitHub，失败时尝试第三方镜像。"
+                UpdateRoute.AUTO -> "优先使用国内 AtomGit 仓库，失败时自动切换到 GitHub。"
                 UpdateRoute.ACCELERATED -> "先尝试两个第三方镜像，失败时再连接 GitHub。"
                 UpdateRoute.DIRECT -> "只连接 GitHub 及其附件服务。"
-                UpdateRoute.ATOMGIT -> "只使用 AtomGit 及其附件服务，切回上方线路会清除仓库地址。"
+                UpdateRoute.ATOMGIT -> "仅使用 AtomGit，不回退到 GitHub。切回上方线路会清除自定义地址。"
             },fontSize=12.sp,lineHeight=18.sp,color=colors.onSurfaceVariant)
             HorizontalDivider(color=colors.outlineVariant)
-            TextButton({editAtom=true},Modifier.fillMaxWidth(),enabled=!updates.busy,
+            TextButton({if (independent) editAtom=true else updates.chooseRoute(UpdateRoute.ATOMGIT)},
+                Modifier.fillMaxWidth(),enabled=!updates.busy,
                 contentPadding=PaddingValues(horizontal=2.dp,vertical=4.dp)) {
                 Glyph(if (independent) R.drawable.ic_check else R.drawable.ic_globe,size=18.dp,tint=colors.primary)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("AtomGit 独立更新",fontSize=14.sp)
-                    Text(updates.repository?.path ?: "可选，需有已发布伊涅安装包的公开仓库",
+                    Text("仅 AtomGit",fontSize=14.sp)
+                    Text(if (independent) updates.repository?.path.orEmpty()+" · 点击编辑" else "只从国内仓库检查和下载",
                         fontSize=12.sp,lineHeight=17.sp,color=colors.onSurfaceVariant)
                 }
                 Glyph(R.drawable.ic_chevron_right,size=16.dp,tint=colors.outline)
@@ -149,7 +150,7 @@ fun Updates(browser: Browser) {
             if (updates.enabled) ToggleSetting(R.drawable.ic_download,"Wi-Fi 自动下载",
                 "仅在不计流量的 Wi-Fi 下自动下载，安装前需确认",updates.wifiDownload,updates::setWifi)
         }
-        if (independent) updates.repository?.let { repo ->
+        if (independent || updates.route==UpdateRoute.AUTO) updates.repository?.let { repo ->
             Setting(R.drawable.ic_external_link,"查看 AtomGit 发行版",repo.path) {
                 browser.navigate(repo.homepage+"/releases")
             }
@@ -161,6 +162,7 @@ fun Updates(browser: Browser) {
         !updates.supported -> "开发版与正式版的包名不同，不会自动下载安装包。"
         independent -> "仅向 api.atomgit.com 与 file-cdn.gitcode.com 请求公开更新。伊涅会验证清单和安装包的签名。"
         updates.route==UpdateRoute.DIRECT -> "仅向 GitHub 请求公开更新。伊涅会验证清单和安装包的签名。"
+        updates.route==UpdateRoute.AUTO -> "直接访问伊涅在 AtomGit 和 GitHub 上的公开发行版。检查更新无需登录，不发送浏览记录。安装前验证清单和安装包签名。"
         else -> "第三方镜像 gh-proxy.com 和 ghproxy.net 从 GitHub 代取公开文件。伊涅会验证清单和安装包的签名，不发送浏览记录。"
     },color=colors.onSurfaceVariant,
         fontSize=13.sp,lineHeight=20.sp,modifier=Modifier.padding(horizontal=6.dp))

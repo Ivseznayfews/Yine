@@ -3,7 +3,7 @@ package org.yine.browser.data
 import org.json.JSONObject
 import java.net.URI
 
-/** An explicit, local choice. Never follow links supplied by release descriptions or JSON. */
+/** Release locations are built locally. Never follow links supplied by descriptions or JSON. */
 internal class AtomRepository private constructor(val path: String) {
     val homepage get() = "https://atomgit.com/$path"
     private val root get() = "https://api.atomgit.com/api/v5/repos/$path/releases"
@@ -17,6 +17,7 @@ internal class AtomRepository private constructor(val path: String) {
     fun apk(release: AppRelease) = "$root/v${release.version}/attach_files/${release.filename}/download"
 
     companion object {
+        val official = AtomRepository("Ivseznayfews/Yine")
         const val MAX_METADATA = 256 * 1024
         private val component = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}")
         private val assetPath = Regex("""/[0-9]+/releases/[A-Za-z0-9_-][A-Za-z0-9_.-]*/([^/]+)""")
