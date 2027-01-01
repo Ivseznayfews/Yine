@@ -14,19 +14,19 @@
 
 从 [AtomGit 国内发行页](https://atomgit.com/Ivseznayfews/Yine/releases) 或 [GitHub 最新正式版](https://github.com/Ivseznayfews/Yine/releases/latest) 选择对应的安装包。沿用同一签名证书和包名时，可直接覆盖升级。请保留原应用和本地数据。
 
-以下是已发布的 0.6.3 直链。可以直接在手机打开 APK，或使用 Android Platform Tools 安装。使用较新版本时请以前面的发行页为准。
+以下是 [0.6.4 正式版](https://github.com/Ivseznayfews/Yine/releases/tag/v0.6.4)的安装包。大多数手机选第一行，或用手机扫描[国内下载二维码](docs/screenshots/arm64-0.6.4-qr.png)。
 
 | 设备 | 文件 |
 | --- | --- |
-| 大多数 Android 手机 | [Yine-0.6.3-arm64-v8a.apk](https://atomgit.com/Ivseznayfews/Yine/releases/download/v0.6.3/Yine-0.6.3-arm64-v8a.apk) · [GitHub](https://github.com/Ivseznayfews/Yine/releases/download/v0.6.3/Yine-0.6.3-arm64-v8a.apk) |
-| 使用 32 位 ARM 系统的旧手机 | [Yine-0.6.3-armeabi-v7a.apk](https://atomgit.com/Ivseznayfews/Yine/releases/download/v0.6.3/Yine-0.6.3-armeabi-v7a.apk) · [GitHub](https://github.com/Ivseznayfews/Yine/releases/download/v0.6.3/Yine-0.6.3-armeabi-v7a.apk) |
-| x86_64 模拟器 | [Yine-0.6.3-x86_64.apk](https://atomgit.com/Ivseznayfews/Yine/releases/download/v0.6.3/Yine-0.6.3-x86_64.apk) · [GitHub](https://github.com/Ivseznayfews/Yine/releases/download/v0.6.3/Yine-0.6.3-x86_64.apk) |
+| 大多数 Android 手机 | [Yine-0.6.4-arm64-v8a.apk](https://atomgit.com/Ivseznayfews/Yine/releases/download/v0.6.4/Yine-0.6.4-arm64-v8a.apk) · [GitHub](https://github.com/Ivseznayfews/Yine/releases/download/v0.6.4/Yine-0.6.4-arm64-v8a.apk) |
+| 使用 32 位 ARM 系统的旧手机 | [Yine-0.6.4-armeabi-v7a.apk](https://atomgit.com/Ivseznayfews/Yine/releases/download/v0.6.4/Yine-0.6.4-armeabi-v7a.apk) · [GitHub](https://github.com/Ivseznayfews/Yine/releases/download/v0.6.4/Yine-0.6.4-armeabi-v7a.apk) |
+| x86_64 模拟器 | [Yine-0.6.4-x86_64.apk](https://atomgit.com/Ivseznayfews/Yine/releases/download/v0.6.4/Yine-0.6.4-x86_64.apk) · [GitHub](https://github.com/Ivseznayfews/Yine/releases/download/v0.6.4/Yine-0.6.4-x86_64.apk) |
 
 在安装包所在目录执行以下命令，先查看设备支持的首选架构，再选择对应文件。
 
 ```sh
 adb shell getprop ro.product.cpu.abi
-adb install -r Yine-0.6.3-arm64-v8a.apk
+adb install -r Yine-0.6.4-arm64-v8a.apk
 ```
 
 预览版包名为 `org.yine.browser`，签名证书 SHA-256 为 `91fb6d6411e4b5214d96598c7fc8358f0e445298ee08f752050006b70fa7da7e`。覆盖更新须使用相同的签名。自行开发可先安装包名带 `.debug` 的调试版，两份数据互相独立。**卸载、清除应用数据或系统密钥失效可能导致密码库永久丢失。** 请先使用测试账号。
@@ -40,7 +40,7 @@ adb install -r Yine-0.6.3-arm64-v8a.apk
 - 旧版若因接口限流无法检查更新，直接下载上面的国内安装包覆盖安装一次即可，无需手填仓库。
 - 默认定期检查，在不计流量的 Wi-Fi 下自动下载，可暂停和续传。安装前核对清单签名、文件摘要、包名、签名证书、版本和架构，最后由 Android 请求确认。可分别关闭自动下载和自动检查。
 
-仓库维护者一次性配置 `ATOMGIT_TOKEN` 后，只需在 GitHub 发布最新正式版。GitHub Actions 会校验并同步发行附件到 AtomGit。签名私钥始终保存在本机。
+0.6.4 已通过 [GitHub Actions 自动同步](https://github.com/Ivseznayfews/Yine/actions/runs/53150647172)到 [AtomGit](https://atomgit.com/Ivseznayfews/Yine/releases/v0.6.4)。维护者后续只需在 GitHub 发布最新正式版。签名私钥始终保存在本机。
 
 [更新线路截图](docs/screenshots/update-routes.png) · [查看自动下载实测截图](docs/screenshots/update.png) · [一次性设置与发布步骤](docs/UPDATES.md) · [检查同步结果](https://github.com/Ivseznayfews/Yine/actions/workflows/sync-atomgit.yml)
 
