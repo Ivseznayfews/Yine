@@ -29,8 +29,8 @@
 
 ### 只需设置一次
 
-1. 在 [AtomGit 令牌页面](https://atomgit.com/setting/token-classic)创建一个单独的发布令牌。按页面支持的范围，尽量限定到伊涅仓库，只授予读取、创建和修改发行版、创建对应标签和上传附件所需的权限。记下有效期，及时更新。[AtomGit 认证说明](https://docs.atomgit.com/docs/apis/)
-2. 在 [GitHub 新增仓库密钥](https://github.com/Ivseznayfews/Yine/settings/secrets/actions/new)，名称填 `ATOMGIT_TOKEN`，值粘贴上一步的令牌，保存为 Actions secret。请勿将令牌发到聊天、写入仓库、发布说明或手机应用。[GitHub 密钥说明](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
+1. 在 [AtomGit 令牌页面](https://atomgit.com/setting/token-classic/create)给发布令牌命名，例如 `Yine-GitHub-Release`。生效范围选个人空间 → 指定项目 → `Ivseznayfews/Yine`。经典令牌页面未提供独立的发行版权限。先只给「查看、创建、更新你的项目」读写权限，其余全部选「禁止」，包括删除项目、Repository 客户端上传下载和 Action。留意到期时间。[AtomGit 认证说明](https://docs.atomgit.com/docs/apis/)
+2. 登录维护者账号后进入 [GitHub 新增仓库密钥](https://github.com/Ivseznayfews/Yine/settings/secrets/actions/new)，Name 填 `ATOMGIT_TOKEN`，Secret 粘贴令牌，点「Add secret」。如果已登录 GitHub CLI，也可以在个人终端运行 `gh secret set ATOMGIT_TOKEN --repo Ivseznayfews/Yine`，等待输入提示再粘贴令牌。两种方式只需选择一种。请勿将令牌放在命令参数、聊天、仓库、发布说明或手机应用中。[GitHub 密钥说明](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
 3. 在 [GitHub Actions](https://github.com/Ivseznayfews/Yine/actions/workflows/sync-atomgit.yml) 可选「Run workflow」→ `main`，勾选「仅检查」演练已发布的最新正式版。只读模式无需令牌，不验证写权限。**保存密钥本身不会触发发布**。如果新版还在草稿中，正常发布该草稿即可。如果已发布，请按文末步骤补同步。
 
 ### 1. 在电脑上打包
@@ -67,7 +67,7 @@ SHA256SUMS
 
 [发布工作流](../.github/workflows/sync-atomgit.yml)只处理本仓库[正式发布事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release)和维护者在 main 上的手动触发。推送代码、保存草稿、预发布或重发旧版本均不会触发国内最新版替换。用另一个工作流的默认 `GITHUB_TOKEN` 发布时，GitHub [可能不会触发后续流程](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)，请手动补发。
 
-1. [同步程序](../tools/sync_atomgit.py)下载 GitHub 最新正式版，按文件名、大小和摘要核对附件，用[伊涅公钥](../tools/yine-release.pub)验证三个 APK 的清单签名。私钥和密码始终保存在本机。
+1. 如果 GitHub 最新正式版暂时落后于发布通知，[同步程序](../tools/sync_atomgit.py)会短暂等待并重新检查。若已经出现更高版本，跳过旧通知。程序只下载最新正式版，按文件名、大小和摘要核对附件，用[伊涅公钥](../tools/yine-release.pub)验证三个 APK 的清单签名。私钥和密码始终保存在本机。
 2. 在 AtomGit 以同名标签[创建预发布版](https://docs.atomgit.com/docs/apis/post-api-v-5-repos-owner-repo-releases/)，复制标题、说明，依次[上传附件](https://docs.atomgit.com/docs/apis/get-api-v-5-repos-owner-repo-releases-tag-upload-url/)。签名清单最后上传。国内仓库使用自己的默认分支创建标签，流程只同步发行版和附件，不改写国内仓库的代码历史。
-3. 核对国内每份附件的大小与摘要，确认 GitHub 最新正式版及其附件未变，才[设为国内最新版](https://docs.atomgit.com/docs/apis/patch-api-v-5-repos-owner-repo-releases-tag/)。最后用手机同一条免登录直链核对最新清单。同步期间国内可能仍返回上一正式版。
+3. 如果服务器接收文件后连接中断，流程会先查询入库结果，避免重复提交。核对国内每份附件的大小与摘要，确认 GitHub 最新正式版及其附件未变，才[设为国内最新版](https://docs.atomgit.com/docs/apis/patch-api-v-5-repos-owner-repo-releases-tag/)。最后用手机同一条免登录直链核对最新清单。同步期间国内可能仍返回上一正式版。
 4. 若未配置密钥、令牌过期或网络中断，修复后进入[同步工作流](https://github.com/Ivseznayfews/Yine/actions/workflows/sync-atomgit.yml)，点「Run workflow」，选择 `main`，**不勾选「仅检查」**，再点运行。它会补齐当前 GitHub 最新正式版，跳过已核对的同名文件。遇到同名文件内容不同、签名错误或国内版本更新时会停止，不会删除或覆盖现有文件。若只有公开清单暂未刷新，等缓存更新后可先运行只读检查。

@@ -71,6 +71,58 @@ class MirrorTest(unittest.TestCase):
     def publish(self, check=False):
         sync.publish(self.atom, self.source, Path("."), self.expected, check)
 
+    def test_delayed_latest_waits_for_the_exact_published_tag(self):
+        older = {"tag_name": "v0.6.3"}
+        with patch.object(sync, "github_latest", side_effect=[older, older, self.source]) as latest:
+            self.assertEqual(self.source, sync.release_for_event(TAG))
+            self.assertEqual(3, latest.call_count)
+        with patch.object(sync, "github_latest", return_value=older) as latest:
+            with self.assertRaisesRegex(sync.SyncError, "设为最新版"):
+                sync.release_for_event(TAG)
+            self.assertEqual(6, latest.call_count)
+        self.assertEqual([], self.atom.writes)
+
+    def test_superseded_event_is_skipped_and_manual_run_uses_latest(self):
+        with patch.object(sync, "github_latest", return_value=self.source) as latest:
+            self.assertIsNone(sync.release_for_event("v0.6.3"))
+            self.assertEqual(self.source, sync.release_for_event(""))
+            self.assertEqual(2, latest.call_count)
+        with self.assertRaises(sync.SyncError):
+            sync.release_for_event("v0.6.4-rc1")
+
+    def test_lost_responses_do_not_repeat_confirmed_mutations(self):
+        def disconnect_after(action):
+            def send(*args):
+                action(*args)
+                raise sync.UnconfirmedWrite("response lost")
+            return send
+        self.atom.api = disconnect_after(self.atom.api)
+        self.atom.upload = disconnect_after(self.atom.upload)
+        self.publish()
+        self.assertEqual(["POST", *self.expected, "PATCH"], self.atom.writes)
+        self.assertEqual(TAG, self.atom.live["tag_name"])
+
+    def test_delayed_prerelease_is_not_created_twice(self):
+        get = self.atom.get
+        seen = 0
+
+        def delayed(tag):
+            nonlocal seen
+            seen += 1
+            return None if seen < 4 else get(tag)
+
+        with patch.object(self.atom, "get", side_effect=delayed):
+            self.publish()
+        self.assertEqual(["POST", *self.expected, "PATCH"], self.atom.writes)
+
+    def test_unconfirmed_upload_without_callback_does_not_publish_or_retry(self):
+        with patch.object(self.atom, "upload", side_effect=sync.UnconfirmedWrite("timeout")) as put:
+            with self.assertRaisesRegex(sync.SyncError, "入库"):
+                self.publish()
+            put.assert_called_once()
+        self.assertEqual(["POST"], self.atom.writes)
+        self.assertEqual("v0.6.3", self.atom.live["tag_name"])
+
     def test_stage_before_upload_index_last_promote_once(self):
         self.publish()
         self.assertEqual(["POST", *self.expected, "PATCH"], self.atom.writes)
@@ -194,6 +246,15 @@ class SignatureTest(unittest.TestCase):
 
 
 class TransportTest(unittest.TestCase):
+    def test_authorization_error_is_final_but_interrupted_write_needs_verification(self):
+        for status, kind in ((403, sync.SyncError), (503, sync.UnconfirmedWrite)):
+            atom = sync.AtomGit("local-test")
+            with patch.object(atom.http, "open", side_effect=HTTPError(sync.API, status, "test", {}, None)) as send:
+                with self.assertRaises(sync.SyncError) as exc:
+                    atom.api("", {}, "POST")
+                self.assertIs(type(exc.exception), kind)
+                send.assert_called_once()
+
     def test_upload_is_scoped_to_project_and_never_receives_api_authorization(self):
         headers = {"x-obs-meta-project-id": sync.PROJECT_ID, "Content-Type": "application/octet-stream",
                    "x-obs-acl": "private", "x-obs-callback": "callback"}

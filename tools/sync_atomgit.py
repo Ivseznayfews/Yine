@@ -3,6 +3,7 @@
 import argparse
 import base64
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
@@ -28,6 +29,10 @@ NUMBER = r"(?:0|[1-9][0-9]{0,6})"
 
 class SyncError(Exception):
     pass
+
+
+class UnconfirmedWrite(SyncError):
+    """A request may have reached AtomGit. Check its result without replaying it."""
 
 
 def require(ok, message):
@@ -48,6 +53,25 @@ def github_latest():
             "跳过草稿和预发布版")
     version(release["tag_name"])
     return release
+
+
+def release_for_event(tag):
+    """Wait for the latest endpoint to catch up, without mirroring a different tag."""
+    if not tag:
+        return github_latest()
+    wanted = version(tag)
+    for delay in (0, 2, 5, 10, 20, 30):
+        if delay:
+            time.sleep(delay)
+        release = github_latest()
+        actual = version(release["tag_name"])
+        if actual == wanted:
+            return release
+        if actual > wanted:
+            print("GitHub 已有更新的正式版，跳过旧发布事件")
+            return None
+        print("等待 GitHub 最新正式版更新为", tag)
+    raise SyncError(f"GitHub 最新正式版仍早于 {tag}，请检查是否已设为最新版，再重新运行同步")
 
 
 def assets_for(release):
@@ -134,7 +158,7 @@ def public_index_matches(expected):
                     and not dest.fragment and re.fullmatch(
                         rf"/{PROJECT_ID}/releases/[A-Za-z0-9_-][A-Za-z0-9_.-]*/SHA256SUMS", dest.path),
                     "国内清单重定向地址与伊涅客户端规则不符")
-        except OSError:
+        except (OSError, HTTPException):
             return False
     return False
 
@@ -174,14 +198,19 @@ class AtomGit:
         for delay in (2, 5, 0):
             try:
                 with self.http.open(request, timeout=45) as response:
-                    return json.load(response)
+                    # All mutations are independently confirmed via the release API.
+                    return json.load(response) if method == "GET" else None
             except HTTPError as error:
                 if missing and error.code == 404:
                     return None
+                if method != "GET" and error.code >= 500:
+                    raise UnconfirmedWrite(f"AtomGit 写入响应异常，HTTP {error.code}") from None
                 if not delay or method != "GET" or error.code not in (429, 500, 502, 503, 504):
                     raise SyncError(f"AtomGit 接口返回 HTTP {error.code}，请检查授权或稍后重试") from None
-            except (OSError, URLError, TimeoutError):
-                if not delay or method != "GET":
+            except (OSError, HTTPException):
+                if method != "GET":
+                    raise UnconfirmedWrite("AtomGit 写入时连接中断") from None
+                if not delay:
                     raise SyncError("连接 AtomGit 失败，请稍后重新运行") from None
             time.sleep(delay)
 
@@ -199,9 +228,11 @@ class AtomGit:
                 with self.http.open(request, timeout=360) as response:
                     require(response.status in (200, 201, 204), f"未能上传 {file.name}")
             except HTTPError as error:
+                if error.code >= 500:
+                    raise UnconfirmedWrite(f"上传 {file.name} 时返回 HTTP {error.code}") from None
                 raise SyncError(f"上传 {file.name} 时返回 HTTP {error.code}") from None
-            except (OSError, URLError, TimeoutError):
-                raise SyncError(f"上传 {file.name} 时网络中断") from None
+            except (OSError, HTTPException):
+                raise UnconfirmedWrite(f"上传 {file.name} 时网络中断") from None
 
 
 def pending(remote, tag, expected):
@@ -226,6 +257,13 @@ def ensure_current(atom, tag):
     return latest
 
 
+def send_once(action, *args):
+    try:
+        action(*args)
+    except UnconfirmedWrite as error:
+        print(f"{error}，正在核对服务端结果")
+
+
 def publish(atom, release, directory, expected, check=False):
     tag = release["tag_name"]
     latest = ensure_current(atom, tag)
@@ -240,13 +278,18 @@ def publish(atom, release, directory, expected, check=False):
     info = {"name": release["name"] or tag,
             "body": release.get("body") or f"https://github.com/{REPO}/releases/tag/{tag}"}
     if current is None:
-        atom.api("", {**info, "tag_name": tag, "release_status": "pre"}, "POST")
-        current = atom.get(tag)
+        send_once(atom.api, "", {**info, "tag_name": tag, "release_status": "pre"}, "POST")
+        for delay in (0, 2, 4, 8, 16):
+            if delay:
+                time.sleep(delay)
+            current = atom.get(tag)
+            if current is not None:
+                break
         require(current is not None and current.get("prerelease") is True, "无法确认 AtomGit 预发布状态，请检查后重试")
         todo = pending(current, tag, expected)
     for name in todo:
         print("同步附件", name)
-        atom.upload(tag, directory / name)
+        send_once(atom.upload, tag, directory / name)
         # Wait for the object-store callback. Never issue a blind second PUT.
         for delay in (0, 2, 4, 8, 16):
             if delay:
@@ -262,7 +305,7 @@ def publish(atom, release, directory, expected, check=False):
         require(newest["tag_name"] == tag and assets_for(newest) == expected,
                 "上传期间 GitHub 最新版本或附件发生变化，停止发布")
         ensure_current(atom, tag)
-        atom.api(f"/{tag}", {**info, "release_status": "latest"}, "PATCH")
+        send_once(atom.api, f"/{tag}", {**info, "release_status": "latest"}, "PATCH")
     for delay in (0, 3, 8, 15, 30, 60):
         if delay:
             time.sleep(delay)
@@ -281,11 +324,10 @@ def main():
     args = parser.parse_args()
     token = os.environ.pop("ATOMGIT_TOKEN", "").strip()
     require(args.check or token, "未配置 ATOMGIT_TOKEN。请在 GitHub 的 Actions secrets 中添加，随后手动运行同步。")
-    release = github_latest()
-    tag = release["tag_name"]
-    if args.tag and args.tag != tag:
-        print("该事件已不是 GitHub 最新正式版，跳过同步")
+    release = release_for_event(args.tag)
+    if release is None:
         return
+    tag = release["tag_name"]
     expected = assets_for(release)
     with tempfile.TemporaryDirectory(prefix="yine-release-") as tmp:
         print("下载并校验 GitHub 正式版", tag)
